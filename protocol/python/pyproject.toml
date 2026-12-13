@@ -1,0 +1,13 @@
+[project]
+name = "bright-protocol"
+version = "0.1.0"
+description = "Bright Factory protocol types, generated from protocol/schemas"
+requires-python = ">=3.13"
+dependencies = ["pydantic>=2"]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/bright_protocol"]

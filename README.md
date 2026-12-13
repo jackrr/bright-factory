@@ -1,1 +1,54 @@
 # bright-factory
+
+One repo for the Bright Factory orchestrator, its protocol, agents, tools and clients. They share one contract and change together.
+
+## Layout
+
+| Path | What lives there |
+| --- | --- |
+| `protocol/` | The contract: chat API, message parts, sessions-tool schemas. JSON Schema in `protocol/schemas/` is the source of truth; Python and TypeScript types are generated from it. |
+| `registry/` | Sessions, mailboxes, routing, ACP client, sessions MCP server, chat API server and notifier. One deployable; the chat API is the registry's client-facing side, kept as its own module. |
+| `agents/assistant/` | The Deep Agents assistant and its ACP adapter. |
+| `mcp/` | MCP servers: jellyfin, letterboxd, linear-triage. |
+| `sandboxes/` | The sandbox launcher and the manifest format. Per-app `devcontainer.json` files stay in each app's repo; manifests point at them. |
+| `clients/tui/` | Terminal chat client. |
+| `clients/emacs/` | Emacs chat client. Reads plain JSON; installs from this subdirectory with straight.el. |
+| `clients/web/` | Browser chat client (TypeScript). |
+| `nix/` | NixOS module and build helpers for the root `flake.nix`. |
+
+## Decisions
+
+- **`protocol/` is the contract.** Schemas are defined once; types are generated for Python and TypeScript.
+- **Registry and chat API are one service**, as separate modules.
+- **Notifications are server-side.** The registry's notifier sends to ntfy when a conversation becomes `needs-me` or finishes. Clients only receive.
+- **Graphiti stays outside**, as its own self-hosted service.
+- **Languages:** Python for the registry and assistant, TypeScript for the web client, elisp for Emacs. The Nix flake builds everything.
+
+## Protocol
+
+Edit the schemas in `protocol/schemas/`, then regenerate:
+
+```sh
+nix run .#gen-protocol
+```
+
+This writes `protocol/python/src/bright_protocol/*.py` (pydantic, via datamodel-code-generator) and `protocol/typescript/src/*.ts` (via json-schema-to-typescript). Generated files are committed; `nix flake check` fails if they are stale.
+
+## Development
+
+```sh
+nix develop
+uv sync --all-packages
+uv run pytest
+```
+
+The Python packages form one uv workspace (`protocol/python`, `registry`).
+
+## Build and deploy
+
+```sh
+nix build .#registry
+nix flake check
+```
+
+The flake exports `packages.x86_64-linux.registry` and `nixosModules.default`, which defines `services.bright-registry` (`enable`, `host`, `port`; default `127.0.0.1:8100`). big-guy's host config (nixos-niri) imports the module, so deploying is a version bump of this flake input there.

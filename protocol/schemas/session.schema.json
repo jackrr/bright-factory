@@ -1,0 +1,38 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/jackrr/bright-factory/protocol/session.schema.json",
+  "title": "Session",
+  "description": "A registry session record. Sessions form a tree through parent_id.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["id", "parent_id", "origin", "harness", "status", "created_at"],
+  "properties": {
+    "id": { "type": "string" },
+    "parent_id": {
+      "type": ["string", "null"],
+      "description": "null when the parent is me."
+    },
+    "origin": { "$ref": "#/$defs/Origin" },
+    "harness": {
+      "type": "string",
+      "description": "e.g. assistant, claude-code, opencode."
+    },
+    "sandbox": { "type": ["string", "null"] },
+    "model": { "type": ["string", "null"] },
+    "trace_id": { "type": ["string", "null"] },
+    "status": { "$ref": "#/$defs/SessionStatus" },
+    "created_at": { "type": "string", "format": "date-time" }
+  },
+  "$defs": {
+    "Origin": {
+      "title": "Origin",
+      "type": "string",
+      "enum": ["me", "agent", "schedule", "script"]
+    },
+    "SessionStatus": {
+      "title": "SessionStatus",
+      "type": "string",
+      "enum": ["working", "idle", "waiting-on-parent", "needs-me", "done", "failed"]
+    }
+  }
+}

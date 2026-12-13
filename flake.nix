@@ -1,0 +1,100 @@
+{
+  description = "Bright Factory: session registry, protocol, agents, tools and clients";
+
+  inputs = {
+    nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
+
+    pyproject-nix = {
+      url = "github:pyproject-nix/pyproject.nix";
+      inputs.nixpkgs.follows = "nixpkgs";
+    };
+
+    uv2nix = {
+      url = "github:pyproject-nix/uv2nix";
+      inputs.pyproject-nix.follows = "pyproject-nix";
+      inputs.nixpkgs.follows = "nixpkgs";
+    };
+
+    pyproject-build-systems = {
+      url = "github:pyproject-nix/build-system-pkgs";
+      inputs.pyproject-nix.follows = "pyproject-nix";
+      inputs.uv2nix.follows = "uv2nix";
+      inputs.nixpkgs.follows = "nixpkgs";
+    };
+  };
+
+  outputs = { self, nixpkgs, pyproject-nix, uv2nix, pyproject-build-systems, ... }:
+    let
+      system = "x86_64-linux";
+      pkgs = nixpkgs.legacyPackages.${system};
+      python = pkgs.python313;
+
+      workspace = uv2nix.lib.workspace.loadWorkspace { workspaceRoot = ./.; };
+      overlay = workspace.mkPyprojectOverlay { sourcePreference = "wheel"; };
+
+      pythonSet = (pkgs.callPackage pyproject-nix.build.packages { inherit python; }).overrideScope (
+        nixpkgs.lib.composeManyExtensions [
+          pyproject-build-systems.overlays.default
+          overlay
+        ]
+      );
+
+      protocolTypes = import ./nix/protocol.nix { inherit pkgs; src = ./.; };
+    in
+    {
+      packages.${system} = rec {
+        registry = pythonSet.mkVirtualEnv "bright-registry-env" { bright-registry = [ ]; };
+        protocol-types = protocolTypes;
+        default = registry;
+      };
+
+      apps.${system}.gen-protocol = {
+        type = "app";
+        meta.description = "Regenerate protocol types from protocol/schemas";
+        program = toString (pkgs.writeShellScript "gen-protocol" ''
+          set -eu
+          root=$(${pkgs.git}/bin/git rev-parse --show-toplevel)
+          install -m 644 ${protocolTypes}/python/*.py "$root/protocol/python/src/bright_protocol/"
+          install -m 644 ${protocolTypes}/typescript/*.ts "$root/protocol/typescript/src/"
+        '');
+      };
+
+      nixosModules.default = import ./nix/module.nix self;
+
+      checks.${system} = {
+        protocol-up-to-date = pkgs.runCommand "protocol-up-to-date" { } ''
+          for f in ${protocolTypes}/python/*.py; do
+            diff -u "$f" ${./protocol/python/src/bright_protocol}/$(basename "$f")
+          done
+          for f in ${protocolTypes}/typescript/*.ts; do
+            diff -u "$f" ${./protocol/typescript/src}/$(basename "$f")
+          done
+          touch $out
+        '';
+
+        module = (nixpkgs.lib.nixosSystem {
+          inherit system;
+          modules = [
+            self.nixosModules.default
+            {
+              services.bright-registry.enable = true;
+              boot.loader.grub.enable = false;
+              fileSystems."/" = { device = "none"; fsType = "tmpfs"; };
+              system.stateVersion = "25.11";
+            }
+          ];
+        }).config.systemd.units."bright-registry.service".unit;
+      };
+
+      devShells.${system}.default = pkgs.mkShell {
+        packages = [ python pkgs.uv pkgs.nodejs ];
+        env = {
+          UV_PYTHON = python.interpreter;
+          UV_PYTHON_DOWNLOADS = "never";
+        };
+        shellHook = ''
+          unset PYTHONPATH
+        '';
+      };
+    };
+}

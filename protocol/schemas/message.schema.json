@@ -1,0 +1,133 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/jackrr/bright-factory/protocol/message.schema.json",
+  "title": "Message",
+  "description": "One message in a session's transcript, built from structured parts.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["id", "session_id", "role", "created_at", "parts"],
+  "properties": {
+    "id": { "type": "string" },
+    "session_id": { "type": "string" },
+    "role": { "$ref": "#/$defs/Role" },
+    "created_at": { "type": "string", "format": "date-time" },
+    "parts": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/Part" }
+    }
+  },
+  "$defs": {
+    "Role": {
+      "title": "Role",
+      "type": "string",
+      "enum": ["user", "agent", "system"]
+    },
+    "Part": {
+      "title": "Part",
+      "oneOf": [
+        { "$ref": "#/$defs/TextPart" },
+        { "$ref": "#/$defs/LinkPart" },
+        { "$ref": "#/$defs/FilePart" },
+        { "$ref": "#/$defs/ArtifactPart" },
+        { "$ref": "#/$defs/QuestionPart" },
+        { "$ref": "#/$defs/ApprovalPart" },
+        { "$ref": "#/$defs/StatusPart" }
+      ],
+      "discriminator": { "propertyName": "type" }
+    },
+    "TextPart": {
+      "title": "TextPart",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "text"],
+      "properties": {
+        "type": { "const": "text" },
+        "text": { "type": "string" }
+      }
+    },
+    "LinkPart": {
+      "title": "LinkPart",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "url"],
+      "properties": {
+        "type": { "const": "link" },
+        "url": { "type": "string", "format": "uri" },
+        "title": { "type": "string" },
+        "kind": {
+          "type": "string",
+          "description": "What the link points at, e.g. jellyfin-playlist."
+        }
+      }
+    },
+    "FilePart": {
+      "title": "FilePart",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "name", "url"],
+      "properties": {
+        "type": { "const": "file" },
+        "name": { "type": "string" },
+        "url": { "type": "string", "format": "uri" },
+        "media_type": { "type": "string" }
+      }
+    },
+    "ArtifactPart": {
+      "title": "ArtifactPart",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "url"],
+      "properties": {
+        "type": { "const": "artifact" },
+        "url": { "type": "string", "format": "uri" },
+        "title": { "type": "string" }
+      }
+    },
+    "QuestionPart": {
+      "title": "QuestionPart",
+      "description": "A question from a child session to its parent.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "question_id", "session_id", "text"],
+      "properties": {
+        "type": { "const": "question" },
+        "question_id": { "type": "string" },
+        "session_id": {
+          "type": "string",
+          "description": "The child session that asked."
+        },
+        "text": { "type": "string" }
+      }
+    },
+    "ApprovalPart": {
+      "title": "ApprovalPart",
+      "description": "A pending action to approve or deny. decision is absent until resolved.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "approval_id", "action"],
+      "properties": {
+        "type": { "const": "approval" },
+        "approval_id": { "type": "string" },
+        "action": { "type": "string" },
+        "decision": {
+          "type": "string",
+          "enum": ["approved", "denied"]
+        }
+      }
+    },
+    "StatusPart": {
+      "title": "StatusPart",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "session_id", "status"],
+      "properties": {
+        "type": { "const": "status" },
+        "session_id": { "type": "string" },
+        "status": {
+          "type": "string",
+          "enum": ["started", "waiting-on-parent", "done", "failed"]
+        }
+      }
+    }
+  }
+}
