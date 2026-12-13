@@ -1,0 +1,23 @@
+[project]
+name = "bright-registry"
+version = "0.1.0"
+description = "Bright Factory session registry and chat API"
+requires-python = ">=3.13"
+dependencies = [
+  "bright-protocol",
+  "fastapi",
+  "uvicorn",
+]
+
+[project.scripts]
+bright-registry = "bright_registry.main:main"
+
+[tool.uv.sources]
+bright-protocol = { workspace = true }
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/bright_registry"]
