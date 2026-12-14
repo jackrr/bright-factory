@@ -51,4 +51,4 @@ nix build .#registry
 nix flake check
 ```
 
-The flake exports `packages.x86_64-linux.registry` and `nixosModules.default`, which defines `services.bright-registry` (`enable`, `host`, `port`; default `127.0.0.1:8100`). big-guy's host config (nixos-niri) imports the module, so deploying is a version bump of this flake input there.
+The flake exports `packages.x86_64-linux.registry` and `nixosModules.default`, which defines `services.bright-registry` (`enable`, `host`, `port`; default `127.0.0.1:8100`; `settings` for the registry's TOML config, e.g. the ACP harness commands, see `registry/src/bright_registry/config.py`). big-guy's host config (nixos-niri) imports the module, so deploying is a version bump of this flake input there.

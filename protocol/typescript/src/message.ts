@@ -14,7 +14,8 @@ export type Role = "user" | "agent" | "system";
  * This interface was referenced by `Message`'s JSON-Schema
  * via the `definition` "Part".
  */
-export type Part = TextPart | LinkPart | FilePart | ArtifactPart | QuestionPart | ApprovalPart | StatusPart;
+export type Part =
+  TextPart | LinkPart | FilePart | ArtifactPart | QuestionPart | AnswerPart | ApprovalPart | StatusPart;
 
 /**
  * One message in a session's transcript, built from structured parts.
@@ -23,6 +24,10 @@ export interface Message {
   id: string;
   session_id: string;
   role: Role;
+  /**
+   * The session that sent this message. Absent when sent by me or the registry.
+   */
+  sender_id?: string;
   created_at: string;
   parts: Part[];
 }
@@ -79,6 +84,17 @@ export interface QuestionPart {
    * The child session that asked.
    */
   session_id: string;
+  text: string;
+}
+/**
+ * An answer to a question, delivered to the session that asked.
+ *
+ * This interface was referenced by `Message`'s JSON-Schema
+ * via the `definition` "AnswerPart".
+ */
+export interface AnswerPart {
+  type: "answer";
+  question_id: string;
   text: string;
 }
 /**

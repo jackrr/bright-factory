@@ -1,0 +1,248 @@
+import hashlib
+import sqlite3
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from pathlib import Path
+
+from bright_protocol import Message, Session
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS sessions (
+  id TEXT PRIMARY KEY,
+  parent_id TEXT REFERENCES sessions(id),
+  origin TEXT NOT NULL,
+  harness TEXT NOT NULL,
+  sandbox TEXT,
+  model TEXT,
+  trace_id TEXT,
+  status TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  agent_session_id TEXT
+);
+CREATE INDEX IF NOT EXISTS sessions_parent ON sessions(parent_id);
+
+CREATE TABLE IF NOT EXISTS tokens (
+  hash TEXT PRIMARY KEY,
+  session_id TEXT NOT NULL REFERENCES sessions(id)
+);
+
+CREATE TABLE IF NOT EXISTS events (
+  seq INTEGER PRIMARY KEY AUTOINCREMENT,
+  session_id TEXT NOT NULL REFERENCES sessions(id),
+  message TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS events_session ON events(session_id, seq);
+
+CREATE TABLE IF NOT EXISTS mailbox (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  session_id TEXT NOT NULL REFERENCES sessions(id),
+  message TEXT NOT NULL,
+  event_seq INTEGER REFERENCES events(seq)
+);
+CREATE INDEX IF NOT EXISTS mailbox_session ON mailbox(session_id, id);
+
+CREATE TABLE IF NOT EXISTS questions (
+  id TEXT PRIMARY KEY,
+  asker_id TEXT NOT NULL REFERENCES sessions(id),
+  target_id TEXT REFERENCES sessions(id),
+  text TEXT NOT NULL,
+  answer TEXT,
+  created_at TEXT NOT NULL,
+  answered_at TEXT
+);
+CREATE INDEX IF NOT EXISTS questions_target ON questions(target_id) WHERE answer IS NULL;
+"""
+
+SESSION_COLUMNS = (
+    "id, parent_id, origin, harness, sandbox, model, trace_id, status, created_at"
+)
+
+
+@dataclass(frozen=True)
+class Question:
+    id: str
+    asker_id: str
+    target_id: str | None
+    text: str
+    answer: str | None
+
+
+@dataclass(frozen=True)
+class Event:
+    seq: int
+    message: Message
+
+
+def now() -> datetime:
+    return datetime.now(UTC)
+
+
+def _hash(token: str) -> str:
+    return hashlib.sha256(token.encode()).hexdigest()
+
+
+def _session(row: sqlite3.Row) -> Session:
+    return Session.model_validate(dict(row))
+
+
+class Store:
+    def __init__(self, path: str | Path = ":memory:"):
+        self.db = sqlite3.connect(path, isolation_level=None, check_same_thread=False)
+        self.db.row_factory = sqlite3.Row
+        self.db.execute("PRAGMA foreign_keys = ON")
+        self.db.execute("PRAGMA journal_mode = WAL")
+        self.db.executescript(SCHEMA)
+
+    def close(self) -> None:
+        self.db.close()
+
+    def insert_session(self, s: Session) -> None:
+        self.db.execute(
+            f"INSERT INTO sessions ({SESSION_COLUMNS}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (
+                s.id,
+                s.parent_id,
+                s.origin.root,
+                s.harness,
+                s.sandbox,
+                s.model,
+                s.trace_id,
+                s.status.root,
+                s.created_at.isoformat(),
+            ),
+        )
+
+    def get_session(self, session_id: str) -> Session | None:
+        row = self.db.execute(
+            f"SELECT {SESSION_COLUMNS} FROM sessions WHERE id = ?", (session_id,)
+        ).fetchone()
+        return row and _session(row)
+
+    def children(self, session_id: str) -> list[Session]:
+        rows = self.db.execute(
+            f"SELECT {SESSION_COLUMNS} FROM sessions WHERE parent_id = ? ORDER BY created_at",
+            (session_id,),
+        )
+        return [_session(r) for r in rows]
+
+    def descendants(self, session_id: str) -> list[Session]:
+        rows = self.db.execute(
+            f"""
+            WITH RECURSIVE tree(id) AS (
+              SELECT id FROM sessions WHERE parent_id = ?
+              UNION ALL
+              SELECT s.id FROM sessions s JOIN tree t ON s.parent_id = t.id
+            )
+            SELECT {SESSION_COLUMNS} FROM sessions WHERE id IN (SELECT id FROM tree)
+            ORDER BY created_at
+            """,
+            (session_id,),
+        )
+        return [_session(r) for r in rows]
+
+    def set_status(self, session_id: str, status: str) -> None:
+        self.db.execute(
+            "UPDATE sessions SET status = ? WHERE id = ?", (status, session_id)
+        )
+
+    def agent_session_id(self, session_id: str) -> str | None:
+        row = self.db.execute(
+            "SELECT agent_session_id FROM sessions WHERE id = ?", (session_id,)
+        ).fetchone()
+        return row and row[0]
+
+    def set_agent_session_id(self, session_id: str, agent_session_id: str) -> None:
+        self.db.execute(
+            "UPDATE sessions SET agent_session_id = ? WHERE id = ?",
+            (agent_session_id, session_id),
+        )
+
+    def add_token(self, session_id: str, token: str) -> None:
+        self.db.execute(
+            "INSERT INTO tokens (hash, session_id) VALUES (?, ?)",
+            (_hash(token), session_id),
+        )
+
+    def token_session(self, token: str) -> str | None:
+        row = self.db.execute(
+            "SELECT session_id FROM tokens WHERE hash = ?", (_hash(token),)
+        ).fetchone()
+        return row and row[0]
+
+    def append_event(self, message: Message) -> int:
+        return self.db.execute(
+            "INSERT INTO events (session_id, message) VALUES (?, ?)",
+            (message.session_id, message.model_dump_json(exclude_none=True)),
+        ).lastrowid
+
+    def events(self, session_id: str, after: int = 0) -> list[Event]:
+        rows = self.db.execute(
+            "SELECT seq, message FROM events WHERE session_id = ? AND seq > ? ORDER BY seq",
+            (session_id, after),
+        )
+        return [Event(r[0], Message.model_validate_json(r[1])) for r in rows]
+
+    def enqueue(self, message: Message) -> None:
+        self.db.execute(
+            "INSERT INTO mailbox (session_id, message) VALUES (?, ?)",
+            (message.session_id, message.model_dump_json(exclude_none=True)),
+        )
+
+    def take_mailbox(self, session_id: str) -> tuple[list[int], list[Event]]:
+        """Moves pending mail into the transcript. Mail taken by a turn that never
+        finished (e.g. a crash) is returned again without being appended twice."""
+        ids, events = [], []
+        with self.db:
+            self.db.execute("BEGIN")
+            rows = self.db.execute(
+                "SELECT id, message, event_seq FROM mailbox WHERE session_id = ? ORDER BY id",
+                (session_id,),
+            ).fetchall()
+            for mail_id, raw, seq in rows:
+                message = Message.model_validate_json(raw)
+                if seq is None:
+                    seq = self.append_event(message)
+                    self.db.execute(
+                        "UPDATE mailbox SET event_seq = ? WHERE id = ?", (seq, mail_id)
+                    )
+                ids.append(mail_id)
+                events.append(Event(seq, message))
+        return ids, events
+
+    def ack_mailbox(self, ids: list[int]) -> None:
+        self.db.executemany("DELETE FROM mailbox WHERE id = ?", [(i,) for i in ids])
+
+    def sessions_with_mail(self) -> list[str]:
+        return [r[0] for r in self.db.execute("SELECT DISTINCT session_id FROM mailbox")]
+
+    def insert_question(self, q: Question) -> None:
+        self.db.execute(
+            "INSERT INTO questions (id, asker_id, target_id, text, created_at) VALUES (?, ?, ?, ?, ?)",
+            (q.id, q.asker_id, q.target_id, q.text, now().isoformat()),
+        )
+
+    def get_question(self, question_id: str) -> Question | None:
+        row = self.db.execute(
+            "SELECT id, asker_id, target_id, text, answer FROM questions WHERE id = ?",
+            (question_id,),
+        ).fetchone()
+        return row and Question(*row)
+
+    def open_questions_for(self, target_id: str) -> list[Question]:
+        rows = self.db.execute(
+            "SELECT id, asker_id, target_id, text, answer FROM questions "
+            "WHERE target_id = ? AND answer IS NULL ORDER BY created_at",
+            (target_id,),
+        )
+        return [Question(*r) for r in rows]
+
+    def retarget_question(self, question_id: str, target_id: str | None) -> None:
+        self.db.execute(
+            "UPDATE questions SET target_id = ? WHERE id = ?", (target_id, question_id)
+        )
+
+    def answer_question(self, question_id: str, answer: str) -> None:
+        self.db.execute(
+            "UPDATE questions SET answer = ?, answered_at = ? WHERE id = ?",
+            (answer, now().isoformat(), question_id),
+        )

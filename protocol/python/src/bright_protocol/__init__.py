@@ -1,4 +1,5 @@
 from bright_protocol.message import (
+    AnswerPart,
     ApprovalPart,
     ArtifactPart,
     FilePart,
@@ -13,6 +14,7 @@ from bright_protocol.message import (
 from bright_protocol.session import Origin, Session, SessionStatus
 
 __all__ = [
+    "AnswerPart",
     "ApprovalPart",
     "ArtifactPart",
     "FilePart",
