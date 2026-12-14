@@ -10,6 +10,10 @@
     "id": { "type": "string" },
     "session_id": { "type": "string" },
     "role": { "$ref": "#/$defs/Role" },
+    "sender_id": {
+      "type": "string",
+      "description": "The session that sent this message. Absent when sent by me or the registry."
+    },
     "created_at": { "type": "string", "format": "date-time" },
     "parts": {
       "type": "array",
@@ -30,6 +34,7 @@
         { "$ref": "#/$defs/FilePart" },
         { "$ref": "#/$defs/ArtifactPart" },
         { "$ref": "#/$defs/QuestionPart" },
+        { "$ref": "#/$defs/AnswerPart" },
         { "$ref": "#/$defs/ApprovalPart" },
         { "$ref": "#/$defs/StatusPart" }
       ],
@@ -96,6 +101,18 @@
           "type": "string",
           "description": "The child session that asked."
         },
+        "text": { "type": "string" }
+      }
+    },
+    "AnswerPart": {
+      "title": "AnswerPart",
+      "description": "An answer to a question, delivered to the session that asked.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "question_id", "text"],
+      "properties": {
+        "type": { "const": "answer" },
+        "question_id": { "type": "string" },
         "text": { "type": "string" }
       }
     },

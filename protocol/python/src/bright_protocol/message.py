@@ -62,6 +62,15 @@ class QuestionPart(BaseModel):
     text: str
 
 
+class AnswerPart(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    type: Literal['answer']
+    question_id: str
+    text: str
+
+
 class ApprovalPart(BaseModel):
     model_config = ConfigDict(
         extra='forbid',
@@ -88,6 +97,7 @@ class Part(
         | FilePart
         | ArtifactPart
         | QuestionPart
+        | AnswerPart
         | ApprovalPart
         | StatusPart
     ]
@@ -98,6 +108,7 @@ class Part(
         | FilePart
         | ArtifactPart
         | QuestionPart
+        | AnswerPart
         | ApprovalPart
         | StatusPart,
         Field(discriminator='type', title='Part'),
@@ -111,5 +122,11 @@ class Message(BaseModel):
     id: str
     session_id: str
     role: Role
+    sender_id: Annotated[
+        str | None,
+        Field(
+            description='The session that sent this message. Absent when sent by me or the registry.'
+        ),
+    ] = None
     created_at: AwareDatetime
     parts: list[Part]

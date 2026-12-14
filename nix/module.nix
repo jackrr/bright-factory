@@ -3,6 +3,7 @@ self:
 
 let
   cfg = config.services.bright-registry;
+  settingsFormat = pkgs.formats.toml { };
 in
 {
   options.services.bright-registry = {
@@ -22,6 +23,16 @@ in
       type = lib.types.port;
       default = 8100;
     };
+
+    settings = lib.mkOption {
+      type = settingsFormat.type;
+      default = { };
+      example = {
+        sessions_mcp_url = "http://127.0.0.1:8100/mcp";
+        harness.claude-code.command = "claude-code-acp";
+      };
+      description = "Registry config (TOML). The database defaults to the service's state directory.";
+    };
   };
 
   config = lib.mkIf cfg.enable {
@@ -34,6 +45,7 @@ in
       environment = {
         BRIGHT_REGISTRY_HOST = cfg.host;
         BRIGHT_REGISTRY_PORT = toString cfg.port;
+        BRIGHT_REGISTRY_CONFIG = settingsFormat.generate "bright-registry.toml" cfg.settings;
       };
 
       serviceConfig = {

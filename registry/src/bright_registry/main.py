@@ -1,9 +1,29 @@
 import os
+from contextlib import asynccontextmanager
 
 import uvicorn
 from fastapi import FastAPI
 
-app = FastAPI(title="Bright Factory registry")
+from bright_registry import config
+from bright_registry.registry import Registry
+from bright_registry.store import Store
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    cfg = config.load()
+    store = Store(cfg.db)
+    registry = Registry(store, cfg.harnesses)
+    app.state.registry = registry
+    registry.resume()
+    try:
+        yield
+    finally:
+        await registry.shutdown()
+        store.close()
+
+
+app = FastAPI(title="Bright Factory registry", lifespan=lifespan)
 
 
 @app.get("/healthz")
