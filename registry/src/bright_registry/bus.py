@@ -1,23 +1,16 @@
 import asyncio
 from collections.abc import AsyncIterator
 from contextlib import contextmanager
-from dataclasses import dataclass
 
-from bright_protocol import Message, Session
+from bright_protocol import (
+    MessageEvent,
+    ReadEvent,
+    SessionEvent,
+    TextDeltaEvent,
+    ToolCallEvent,
+)
 
-
-@dataclass(frozen=True)
-class MessageEvent:
-    seq: int
-    message: Message
-
-
-@dataclass(frozen=True)
-class SessionEvent:
-    session: Session
-
-
-BusEvent = MessageEvent | SessionEvent
+BusEvent = MessageEvent | SessionEvent | TextDeltaEvent | ToolCallEvent | ReadEvent
 
 
 class Bus:

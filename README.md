@@ -32,7 +32,7 @@ Edit the schemas in `protocol/schemas/`, then regenerate:
 nix run .#gen-protocol
 ```
 
-This writes `protocol/python/src/bright_protocol/*.py` (pydantic, via datamodel-code-generator) and `protocol/typescript/src/*.ts` (via json-schema-to-typescript). Generated files are committed; `nix flake check` fails if they are stale.
+This writes `protocol/python/src/bright_protocol/*_schema.py` (pydantic, via datamodel-code-generator) and `protocol/typescript/src/*.ts` (via json-schema-to-typescript). Generated files are committed; `nix flake check` fails if they are stale.
 
 ## Development
 
@@ -51,4 +51,6 @@ nix build .#registry
 nix flake check
 ```
 
-The flake exports `packages.x86_64-linux.registry` and `nixosModules.default`, which defines `services.bright-registry` (`enable`, `host`, `port`; default `127.0.0.1:8100`; `settings` for the registry's TOML config, e.g. the ACP harness commands, see `registry/src/bright_registry/config.py`). big-guy's host config (nixos-niri) imports the module, so deploying is a version bump of this flake input there.
+The flake exports `packages.x86_64-linux.registry` and `nixosModules.default`, which defines `services.bright-registry` (`enable`, `host`, `port`; default `127.0.0.1:8100`; `settings` for the registry's TOML config, e.g. the ACP harness commands, see `registry/src/bright_registry/config.py`). `firewallInterfaces` opens the port on the given interfaces; with `host = "0.0.0.0"` and `firewallInterfaces = [ "tailscale0" ]` the chat API is reachable over the tailnet. The module also installs a `bright-registry` admin command that runs the CLI as the service user, e.g. `sudo bright-registry add-device phone`. big-guy's host config (nixos-niri) imports the module, so deploying is a version bump of this flake input there.
+
+The chat API (the registry's client protocol) is documented in [`protocol/README.md`](protocol/README.md).

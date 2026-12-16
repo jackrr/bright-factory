@@ -1,8 +1,8 @@
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import Protocol
 
-from bright_protocol import Message, Part, Session
+from bright_protocol import Message, Part, Session, ToolCallEvent
 
 
 @dataclass
@@ -11,6 +11,9 @@ class Turn:
     prompt: list[Message]
     history: Callable[[], list[Message]]
     emit: Callable[[list[Part]], None]
+    emit_delta: Callable[[str], None]
+    emit_tool_call: Callable[[ToolCallEvent], None]
+    request_approval: Callable[[str, str | None], Awaitable[bool]]
     issue_token: Callable[[], str]
     agent_session_id: str | None
     set_agent_session_id: Callable[[str], None]
@@ -38,7 +41,7 @@ def part_text(part: Part) -> str:
         case "answer":
             return f"Answer to your question {p.question_id}: {p.text}"
         case "approval":
-            return f"Approval {p.approval_id} for {p.action}: {p.decision or 'pending'}"
+            return f"Approval {p.approval_id} for {p.action}: {p.decision or 'requested'}"
         case "status":
             return f"Session {p.session_id} is now {p.status}."
 

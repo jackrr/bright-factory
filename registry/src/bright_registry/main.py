@@ -1,39 +1,88 @@
+import argparse
 import os
+import secrets
+import sqlite3
+import sys
 from contextlib import asynccontextmanager
 
 import uvicorn
 from fastapi import FastAPI
 
-from bright_registry import config
+from bright_registry import chat_api, config
 from bright_registry.registry import Registry
 from bright_registry.store import Store
 
 
-@asynccontextmanager
-async def lifespan(app: FastAPI):
-    cfg = config.load()
-    store = Store(cfg.db)
-    registry = Registry(store, cfg.harnesses)
-    app.state.registry = registry
-    registry.resume()
-    try:
-        yield
-    finally:
-        await registry.shutdown()
-        store.close()
+def create_app(registry: Registry | None = None) -> FastAPI:
+    """Without a registry, builds one from the config and owns its store."""
+
+    @asynccontextmanager
+    async def lifespan(app: FastAPI):
+        store = None
+        reg = registry
+        if reg is None:
+            cfg = config.load()
+            store = Store(cfg.db)
+            reg = Registry(store, cfg.harnesses)
+        app.state.registry = reg
+        reg.resume()
+        try:
+            yield
+        finally:
+            await reg.shutdown()
+            if store:
+                store.close()
+
+    app = FastAPI(
+        title="Bright Factory registry",
+        lifespan=lifespan,
+        openapi_url="/api/v1/openapi.json",
+        docs_url="/api/v1/docs",
+        redoc_url=None,
+    )
+    app.get("/healthz")(healthz)
+    chat_api.mount(app)
+    return app
 
 
-app = FastAPI(title="Bright Factory registry", lifespan=lifespan)
-
-
-@app.get("/healthz")
 def healthz() -> dict[str, str]:
     return {"status": "ok"}
 
 
-def main() -> None:
-    uvicorn.run(
-        app,
-        host=os.environ.get("BRIGHT_REGISTRY_HOST", "127.0.0.1"),
-        port=int(os.environ.get("BRIGHT_REGISTRY_PORT", "8100")),
-    )
+app = create_app()
+
+
+def main(argv: list[str] | None = None) -> None:
+    parser = argparse.ArgumentParser(prog="bright-registry")
+    sub = parser.add_subparsers(dest="command")
+    sub.add_parser("serve", help="run the registry (the default)")
+    sub.add_parser("add-device", help="register a client device and print its token").add_argument("name")
+    sub.add_parser("revoke-device", help="revoke a client device's token").add_argument("name")
+    sub.add_parser("devices", help="list client devices")
+    args = parser.parse_args(argv)
+
+    if args.command in (None, "serve"):
+        uvicorn.run(
+            app,
+            host=os.environ.get("BRIGHT_REGISTRY_HOST", "127.0.0.1"),
+            port=int(os.environ.get("BRIGHT_REGISTRY_PORT", "8100")),
+        )
+        return
+
+    store = Store(config.load().db)
+    try:
+        match args.command:
+            case "add-device":
+                token = secrets.token_urlsafe(32)
+                try:
+                    store.add_device(args.name, token)
+                except sqlite3.IntegrityError:
+                    sys.exit(f"device {args.name!r} already exists")
+                print(token)
+            case "revoke-device":
+                if not store.remove_device(args.name):
+                    sys.exit(f"no device {args.name!r}")
+            case "devices":
+                print("\n".join(store.devices()))
+    finally:
+        store.close()

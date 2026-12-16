@@ -3,17 +3,23 @@ import logging
 import secrets
 import uuid
 from collections.abc import Mapping
+from dataclasses import dataclass
 
 from bright_protocol import (
     AnswerPart,
+    ApprovalPart,
     Message,
+    MessageEvent,
     Part,
     QuestionPart,
+    ReadEvent,
     Session,
+    SessionEvent,
     StatusPart,
+    TextDeltaEvent,
 )
 
-from bright_registry.bus import Bus, MessageEvent, SessionEvent
+from bright_registry.bus import Bus
 from bright_registry.harness import Harness, Turn
 from bright_registry.store import Event, Question, Store, now
 
@@ -37,12 +43,20 @@ class Forbidden(RegistryError):
     pass
 
 
+@dataclass
+class _Approval:
+    session_id: str
+    part: ApprovalPart
+    decision: asyncio.Future[bool]
+
+
 class Registry:
     def __init__(self, store: Store, harnesses: Mapping[str, Harness]):
         self.store = store
         self.harnesses = harnesses
         self.bus = Bus()
         self._turns: dict[str, asyncio.Task] = {}
+        self._approvals: dict[str, _Approval] = {}
         self._closing: set[asyncio.Task] = set()
 
     def resume(self) -> None:
@@ -128,14 +142,14 @@ class Registry:
             created_at=now(),
         )
         self.store.insert_session(s)
-        self.bus.publish(SessionEvent(s))
+        self.bus.publish(SessionEvent(type="session", session=s))
         if task:
             self._deliver(s.id, task, sender_id=caller)
         return s
 
-    def send(self, caller: str | None, to_id: str, parts: list[Part]) -> None:
+    def send(self, caller: str | None, to_id: str, parts: list[Part]) -> Message:
         self._check_reach(caller, to_id)
-        self._deliver(to_id, parts, sender_id=caller)
+        return self._deliver(to_id, parts, sender_id=caller)
 
     def ask_parent(self, caller: str, text: str) -> str:
         asker = self.session(caller)
@@ -149,19 +163,71 @@ class Registry:
         self._route_question(question, part)
         return question.id
 
-    def answer(self, caller: str | None, question_id: str, text: str) -> None:
+    def question(self, question_id: str) -> Question:
         q = self.store.get_question(question_id)
         if q is None:
             raise NotFound(question_id)
+        return q
+
+    def answer(self, caller: str | None, question_id: str, text: str) -> Message:
+        q = self.question(question_id)
         if caller is not ME and q.target_id != caller:
             raise Forbidden("question was not asked of the caller")
         if q.answer is not None:
             raise RegistryError("question already answered")
         self.store.answer_question(question_id, text)
-        self._deliver(
+        return self._deliver(
             q.asker_id,
             [AnswerPart(type="answer", question_id=question_id, text=text)],
             sender_id=caller,
+        )
+
+    async def request_approval(
+        self, session_id: str, action: str, tool_call_id: str | None = None
+    ) -> bool:
+        """Asks me to approve an action mid-turn and waits for the decision. Approvals
+        live only as long as the turn: an unanswered one is dropped with it."""
+        approval_id = str(uuid.uuid4())
+        part = ApprovalPart(
+            type="approval",
+            approval_id=approval_id,
+            action=action,
+            **({"tool_call_id": tool_call_id} if tool_call_id else {}),
+        )
+        decision = asyncio.get_running_loop().create_future()
+        self._approvals[approval_id] = _Approval(session_id, part, decision)
+        try:
+            self._append(session_id, "agent", [part], sender_id=session_id)
+            self._set_status(session_id, "needs-me")
+            return await decision
+        finally:
+            del self._approvals[approval_id]
+
+    def decide(self, session_id: str, approval_id: str, decision: str) -> Message:
+        a = self._approvals.get(approval_id)
+        if a is None or a.session_id != session_id:
+            raise NotFound(f"no pending approval {approval_id} in session {session_id}")
+        if a.decision.done():
+            raise RegistryError("approval already decided")
+        a.decision.set_result(decision == "approved")
+        m = self._append(
+            session_id,
+            "user",
+            [a.part.model_copy(update={"decision": decision})],
+            sender_id=ME,
+        )
+        if not any(
+            p.session_id == session_id and not p.decision.done()
+            for p in self._approvals.values()
+        ):
+            self._set_status(session_id, "working")
+        return m
+
+    def mark_read(self, session_id: str, seq: int) -> None:
+        self.session(session_id)
+        self.store.mark_read(session_id, seq)
+        self.bus.publish(
+            ReadEvent(type="read", session_id=session_id, seq=self.store.read_seq(session_id))
         )
 
     def close(self, caller: str | None, session_id: str, status: str = "done") -> None:
@@ -171,6 +237,10 @@ class Registry:
         if caller not in (ME, session_id, s.parent_id):
             raise Forbidden("only me, the session or its parent can close it")
         self._set_status(session_id, status, notify_parent=caller != s.parent_id)
+
+    def busy(self, session_id: str) -> bool:
+        """A turn is running, so new mail waits for the next one."""
+        return session_id in self._turns
 
     def wake(self, session_id: str) -> None:
         if session_id not in self._turns:
@@ -183,7 +253,7 @@ class Registry:
                 if not ids:
                     return
                 for e in events:
-                    self.bus.publish(MessageEvent(e.seq, e.message))
+                    self.bus.publish(message_event(e.seq, e.message))
                 self._set_status(session_id, "working")
                 try:
                     await self._turn(session_id, [e.message for e in events])
@@ -217,6 +287,13 @@ class Registry:
                 ],
                 emit=lambda parts: self._append(
                     session_id, "agent", parts, sender_id=session_id
+                ),
+                emit_delta=lambda text: self.bus.publish(
+                    TextDeltaEvent(type="text-delta", session_id=session_id, text=text)
+                ),
+                emit_tool_call=self.bus.publish,
+                request_approval=lambda action, tool_call_id: self.request_approval(
+                    session_id, action, tool_call_id
                 ),
                 issue_token=lambda: self.issue_token(session_id),
                 agent_session_id=self.store.agent_session_id(session_id),
@@ -255,7 +332,7 @@ class Registry:
             return
         self.store.set_status(session_id, status)
         s = self.session(session_id)
-        self.bus.publish(SessionEvent(s))
+        self.bus.publish(SessionEvent(type="session", session=s))
         if status in CLOSED:
             self._on_closed(s, notify_parent)
 
@@ -292,16 +369,17 @@ class Registry:
             id=str(uuid.uuid4()),
             session_id=session_id,
             role=role,
-            sender_id=sender_id,
             created_at=now(),
             parts=parts,
+            **({"sender_id": sender_id} if sender_id else {}),
         )
 
     def _append(
         self, session_id: str, role: str, parts: list[Part], sender_id: str | None
-    ) -> None:
+    ) -> Message:
         m = self._message(session_id, role, parts, sender_id)
-        self.bus.publish(MessageEvent(self.store.append_event(m), m))
+        self.bus.publish(message_event(self.store.append_event(m), m))
+        return m
 
     def _deliver(
         self,
@@ -309,6 +387,12 @@ class Registry:
         parts: list[Part],
         sender_id: str | None,
         role: str = "user",
-    ) -> None:
-        self.store.enqueue(self._message(session_id, role, parts, sender_id))
+    ) -> Message:
+        m = self._message(session_id, role, parts, sender_id)
+        self.store.enqueue(m)
         self.wake(session_id)
+        return m
+
+
+def message_event(seq: int, message: Message) -> MessageEvent:
+    return MessageEvent(type="message", seq=seq, message=message)

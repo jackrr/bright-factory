@@ -2,7 +2,7 @@ import sys
 from pathlib import Path
 
 import pytest
-from bright_protocol import TextPart
+from bright_protocol import MessageEvent, TextPart, ToolCallEvent
 
 from bright_registry.acp import AcpHarness
 from bright_registry.harness import message_text
@@ -58,3 +58,44 @@ async def test_drives_an_acp_agent_with_the_sessions_mcp_server(tmp_path):
     assert "Transcript of this session so far" in last
     assert "[user] hello" in last and "[agent] [sessions:Bearer ] again" in last
     assert last.endswith(" / after restart")
+
+
+async def test_streams_tool_calls():
+    registry = Registry(Store(), {"echo": echo_harness()})
+    s = registry.create_session(ME, harness="echo")
+    with registry.bus.subscribe() as live:
+        registry.send(ME, s.id, [TextPart(type="text", text="read notes.md")])
+        await registry.idle()
+        calls = []
+        while len(calls) < 2:
+            if isinstance(event := await anext(live), ToolCallEvent):
+                calls.append(event.model_dump(exclude_unset=True))
+    await registry.shutdown()
+
+    start = {"type": "tool-call", "session_id": s.id, "tool_call_id": "t2"}
+    assert calls == [
+        {**start, "title": "Read notes.md", "kind": "read", "status": "in-progress", "paths": ["notes.md"]},
+        {**start, "status": "completed"},
+    ]
+    assert all(e.message.parts[0].root.type == "text" for e in registry.transcript(s.id))
+
+
+async def test_asks_me_to_approve_a_permission_request():
+    registry = Registry(Store(), {"echo": echo_harness()})
+    s = registry.create_session(ME, harness="echo")
+    with registry.bus.subscribe() as live:
+        registry.send(ME, s.id, [TextPart(type="text", text="may I rm -rf build")])
+        async for event in live:
+            if isinstance(event, MessageEvent) and event.message.parts[0].root.type == "approval":
+                approval = event.message.parts[0].root
+                break
+    assert approval.action == "rm -rf build" and approval.decision is None
+    assert approval.tool_call_id == "t1"
+    assert registry.session(s.id).status.root == "needs-me"
+
+    registry.decide(s.id, approval.approval_id, "denied")
+    await registry.idle()
+
+    assert replies(registry, s.id)[-1] == "[sessions:Bearer ] no"
+    assert registry.session(s.id).status.root == "idle"
+    await registry.shutdown()

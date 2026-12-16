@@ -4,6 +4,15 @@ self:
 let
   cfg = config.services.bright-registry;
   settingsFormat = pkgs.formats.toml { };
+  configFile = settingsFormat.generate "bright-registry.toml" cfg.settings;
+
+  # Runs the CLI as the service's dynamic user, against its state directory.
+  admin = pkgs.writeShellScriptBin "bright-registry" ''
+    exec ${pkgs.systemd}/bin/systemd-run --quiet --pipe --wait --collect \
+      -p DynamicUser=yes -p User=bright-registry -p StateDirectory=bright-registry \
+      --setenv=BRIGHT_REGISTRY_CONFIG=${configFile} \
+      ${cfg.package}/bin/bright-registry "$@"
+  '';
 in
 {
   options.services.bright-registry = {
@@ -24,6 +33,13 @@ in
       default = 8100;
     };
 
+    firewallInterfaces = lib.mkOption {
+      type = lib.types.listOf lib.types.str;
+      default = [ ];
+      example = [ "tailscale0" ];
+      description = "Interfaces to open the port on, e.g. the tailnet's. Pair with host = \"0.0.0.0\".";
+    };
+
     settings = lib.mkOption {
       type = settingsFormat.type;
       default = { };
@@ -36,6 +52,12 @@ in
   };
 
   config = lib.mkIf cfg.enable {
+    environment.systemPackages = [ admin ];
+
+    networking.firewall.interfaces = lib.genAttrs cfg.firewallInterfaces (_: {
+      allowedTCPPorts = [ cfg.port ];
+    });
+
     systemd.services.bright-registry = {
       description = "Bright Factory session registry";
       wantedBy = [ "multi-user.target" ];
@@ -45,7 +67,7 @@ in
       environment = {
         BRIGHT_REGISTRY_HOST = cfg.host;
         BRIGHT_REGISTRY_PORT = toString cfg.port;
-        BRIGHT_REGISTRY_CONFIG = settingsFormat.generate "bright-registry.toml" cfg.settings;
+        BRIGHT_REGISTRY_CONFIG = configFile;
       };
 
       serviceConfig = {

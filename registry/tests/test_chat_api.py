@@ -1,0 +1,333 @@
+import asyncio
+import json
+from functools import partial
+
+import pytest
+from bright_protocol import (
+    MessageEvent,
+    ReadEvent,
+    SessionEvent,
+    TextDeltaEvent,
+    ToolCallEvent,
+)
+from fastapi.testclient import TestClient
+from test_registry import FakeHarness, text
+
+from bright_registry.chat_api import session_events
+from bright_registry.main import create_app, main
+from bright_registry.registry import ME, Registry
+from bright_registry.store import Store
+
+TOKEN = "device-token"
+
+
+@pytest.fixture
+def harness():
+    return FakeHarness()
+
+
+@pytest.fixture
+def registry(harness):
+    store = Store()
+    store.add_device("laptop", TOKEN)
+    return Registry(store, {"assistant": harness, "fake": harness})
+
+
+@pytest.fixture
+def client(registry):
+    with TestClient(
+        create_app(registry), headers={"Authorization": f"Bearer {TOKEN}"}
+    ) as c:
+        yield c
+
+
+def idle(client, registry):
+    client.portal.call(registry.idle)
+
+
+def on_loop(client, fn, *args, **kwargs):
+    return client.portal.call(partial(fn, *args, **kwargs))
+
+
+def say(s: str) -> dict:
+    return {"parts": [{"type": "text", "text": s}]}
+
+
+def texts(client, session_id) -> list[str]:
+    events = client.get(f"/api/v1/sessions/{session_id}/transcript").json()["events"]
+    return [e["message"]["parts"][0]["text"] for e in events]
+
+
+def test_needs_a_device_token(client):
+    assert client.get("/api/v1/inbox", headers={"Authorization": ""}).status_code == 401
+    assert (
+        client.get("/api/v1/inbox", headers={"Authorization": "Bearer nope"}).status_code
+        == 401
+    )
+    assert client.get("/healthz", headers={"Authorization": ""}).status_code == 200
+
+
+def test_start_a_conversation_with_the_assistant(client, registry):
+    r = client.post("/api/v1/sessions", json=say("hello"))
+    assert r.status_code == 201
+    session = r.json()
+    assert session["harness"] == "assistant"
+    assert session["parent_id"] is None and session["trace_id"]
+    idle(client, registry)
+
+    assert texts(client, session["id"]) == ["hello", "ok"]
+    first = client.get(f"/api/v1/sessions/{session['id']}/transcript").json()["events"][0]
+    assert "sender_id" not in first["message"]
+
+
+def test_unknown_harness_and_session(client):
+    assert client.post("/api/v1/sessions", json={"harness": "nope"}).status_code == 400
+    assert client.get("/api/v1/sessions/nope").status_code == 404
+    assert client.post("/api/v1/sessions/nope/messages", json=say("x")).status_code == 404
+
+
+def test_transcript_replays_from_an_offset(client, registry):
+    sid = client.post("/api/v1/sessions", json=say("one")).json()["id"]
+    idle(client, registry)
+    client.post(f"/api/v1/sessions/{sid}/messages", json=say("two"))
+    idle(client, registry)
+
+    events = client.get(f"/api/v1/sessions/{sid}/transcript").json()["events"]
+    after = events[1]["seq"]
+    replay = client.get(f"/api/v1/sessions/{sid}/transcript", params={"after": after})
+    assert [e["message"]["parts"][0]["text"] for e in replay.json()["events"]] == [
+        "two",
+        "ok",
+    ]
+
+
+def test_send_reports_queued_while_mid_turn(client, registry, harness):
+    gate = asyncio.Event()
+
+    async def slow(turn):
+        await gate.wait()
+
+    sid = client.post("/api/v1/sessions", json={}).json()["id"]
+    harness.behavior[sid] = slow
+    first = client.post(f"/api/v1/sessions/{sid}/messages", json=say("first")).json()
+    second = client.post(f"/api/v1/sessions/{sid}/messages", json=say("second")).json()
+    client.portal.call(gate.set)
+    idle(client, registry)
+
+    assert first["queued"] is False and second["queued"] is True
+    assert second["message"]["parts"] == [{"type": "text", "text": "second"}]
+    assert harness.prompts(sid)[1] == ["second"]
+
+
+def test_answer_a_question_that_needs_me(client, registry, harness):
+    top = on_loop(client, registry.create_session, ME, harness="fake")
+    other = on_loop(client, registry.create_session, ME, harness="fake")
+    qid = on_loop(client, registry.ask_parent, top.id, "ok to buy?")
+    assert client.get("/api/v1/inbox").json()["conversations"][0]["session"]["id"] == top.id
+
+    wrong = client.post(
+        f"/api/v1/sessions/{other.id}/messages", json={**say("yes"), "question_id": qid}
+    )
+    assert wrong.status_code == 400
+    r = client.post(
+        f"/api/v1/sessions/{top.id}/messages", json={**say("yes"), "question_id": qid}
+    )
+    assert r.json()["message"]["parts"] == [
+        {"type": "answer", "question_id": qid, "text": "yes"}
+    ]
+    idle(client, registry)
+    assert harness.prompts(top.id) == [[f"Answer to your question {qid}: yes"]]
+
+
+def test_approve_a_pending_action(client, registry, harness):
+    decisions = []
+
+    async def asks(turn):
+        decisions.append(await turn.request_approval("rm -rf build", "t1"))
+        turn.emit([text("ok")])
+
+    sid = client.post("/api/v1/sessions", json={}).json()["id"]
+    harness.behavior[sid] = asks
+    client.post(f"/api/v1/sessions/{sid}/messages", json=say("clean up"))
+    on_loop(client, asyncio.sleep, 0)
+
+    assert client.get("/api/v1/inbox").json()["conversations"][0]["session"]["status"] == "needs-me"
+    request = client.get(f"/api/v1/sessions/{sid}/transcript").json()["events"][-1]["message"]
+    approval = request["parts"][0]
+    assert approval["type"] == "approval" and approval["action"] == "rm -rf build"
+    assert approval["tool_call_id"] == "t1"
+    assert "decision" not in approval
+
+    path = f"/api/v1/sessions/{sid}/approvals/{approval['approval_id']}"
+    assert client.post(f"/api/v1/sessions/{sid}/approvals/nope", json={"decision": "approved"}).status_code == 404
+    assert client.post(path, json={"decision": "maybe"}).status_code == 422
+    r = client.post(path, json={"decision": "approved"})
+    assert r.json()["parts"] == [{**approval, "decision": "approved"}]
+    assert "sender_id" not in r.json()
+    idle(client, registry)
+
+    assert decisions == [True]
+    assert client.get(f"/api/v1/sessions/{sid}").json()["session"]["status"] == "idle"
+    assert client.post(path, json={"decision": "denied"}).status_code == 404
+
+
+def test_attach_to_a_child(client, registry, harness):
+    top = on_loop(client, registry.create_session, ME, harness="fake")
+    child = on_loop(client, registry.create_session, top.id, harness="fake")
+
+    convo = client.get(f"/api/v1/sessions/{top.id}").json()
+    assert [s["id"] for s in convo["tree"]] == [child.id]
+    client.post(f"/api/v1/sessions/{child.id}/messages", json=say("stepping in"))
+    idle(client, registry)
+    assert harness.prompts(child.id) == [["stepping in"]]
+    assert harness.prompts(top.id) == []
+
+
+def test_inbox_order_and_unread(client, registry, harness):
+    gate = asyncio.Event()
+
+    async def slow(turn):
+        await gate.wait()
+
+    done = on_loop(client, registry.create_session, ME, harness="fake")
+    on_loop(client, registry.close, ME, done.id)
+    replied = client.post("/api/v1/sessions", json=say("hi")).json()["id"]
+    idle(client, registry)
+    busy = on_loop(client, registry.create_session, ME, harness="fake")
+    harness.behavior[busy.id] = slow
+    client.post(f"/api/v1/sessions/{busy.id}/messages", json=say("go"))
+    parent = on_loop(client, registry.create_session, ME, harness="fake")
+    child = on_loop(client, registry.create_session, parent.id, harness="fake")
+    on_loop(client, registry.close, ME, parent.id)
+    on_loop(client, registry.ask_parent, child.id, "anyone?")
+
+    convos = client.get("/api/v1/inbox").json()["conversations"]
+    assert [c["session"]["id"] for c in convos] == [parent.id, busy.id, replied, done.id]
+    by_id = {c["session"]["id"]: c for c in convos}
+    assert by_id[replied]["unread"] is True
+    assert by_id[busy.id]["unread"] is False
+
+    seq = by_id[replied]["last_seq"]
+    assert client.post(f"/api/v1/sessions/{replied}/read", json={"seq": seq}).status_code == 204
+    client.post(f"/api/v1/sessions/{replied}/read", json={"seq": 0})
+    again = client.get(f"/api/v1/sessions/{replied}").json()
+    assert again["unread"] is False and again["read_seq"] == seq
+
+    client.portal.call(gate.set)
+    idle(client, registry)
+
+
+def test_stream_sends_message_events_with_seq_ids(client, registry):
+    sid = client.post("/api/v1/sessions", json=say("hello")).json()["id"]
+    idle(client, registry)
+
+    with client.stream("GET", f"/api/v1/sessions/{sid}/stream") as r:
+        assert r.headers["content-type"].startswith("text/event-stream")
+        lines = []
+        for line in r.iter_lines():
+            lines.append(line)
+            if len(lines) == 6:
+                break
+
+    assert lines[0] == "event: message"
+    data = json.loads(lines[1].removeprefix("data: "))
+    assert lines[2] == f"id: {data['seq']}"
+    assert data["message"]["parts"] == [{"type": "text", "text": "hello"}]
+
+    resume = {"Last-Event-ID": str(data["seq"])}
+    with client.stream("GET", f"/api/v1/sessions/{sid}/stream", headers=resume) as r:
+        lines = r.iter_lines()
+        assert next(lines) == "event: message"
+        assert json.loads(next(lines).removeprefix("data: "))["message"]["parts"][0]["text"] == "ok"
+
+
+@pytest.mark.anyio
+async def test_stream_replays_then_follows_live(registry, harness):
+    async def streaming(turn):
+        turn.emit_delta("o")
+        turn.emit_delta("k")
+        turn.emit_tool_call(
+            ToolCallEvent(type="tool-call", session_id=turn.session.id, tool_call_id="t1")
+        )
+        turn.emit([text("ok")])
+
+    s = registry.create_session(ME, harness="fake", task=[text("one")])
+    child = registry.create_session(s.id, harness="fake")
+    other = registry.create_session(ME, harness="fake")
+    await registry.idle()
+    harness.behavior[s.id] = streaming
+    first_seq = registry.transcript(s.id)[0].seq
+
+    events = session_events(registry, s.id, after=first_seq)
+    replayed = await anext(events)
+    assert isinstance(replayed, MessageEvent) and replayed.message.parts[0].root.text == "ok"
+
+    registry.send(ME, other.id, [text("elsewhere")])
+    registry.send(ME, s.id, [text("two")])
+    registry.close(s.id, child.id)
+    await registry.idle()
+    seen = [await anext(events) for _ in range(8)]
+    await events.aclose()
+
+    def show(e):
+        match e:
+            case MessageEvent():
+                return e.message.parts[0].root.text
+            case SessionEvent():
+                return (e.session.id == child.id, e.session.status.root)
+            case TextDeltaEvent():
+                return f"delta {e.text}"
+            case ToolCallEvent():
+                return f"tool {e.tool_call_id}"
+
+    assert [show(e) for e in seen] == [
+        (True, "done"),
+        "two",
+        (False, "working"),
+        "delta o",
+        "delta k",
+        "tool t1",
+        "ok",
+        (False, "idle"),
+    ]
+
+
+@pytest.mark.anyio
+async def test_mark_read_reaches_every_device(registry):
+    s = registry.create_session(ME, harness="fake", task=[text("hi")])
+    await registry.idle()
+    seq = registry.transcript(s.id)[-1].seq
+    events = session_events(registry, s.id, after=seq - 1)
+    assert isinstance(await anext(events), MessageEvent)
+    with registry.bus.subscribe() as everything:
+        registry.mark_read(s.id, seq)
+        registry.mark_read(s.id, 0)
+        assert await anext(events) == ReadEvent(type="read", session_id=s.id, seq=seq)
+        assert await anext(events) == ReadEvent(type="read", session_id=s.id, seq=seq)
+        assert await anext(everything) == ReadEvent(type="read", session_id=s.id, seq=seq)
+    await events.aclose()
+
+
+@pytest.fixture
+def anyio_backend():
+    return "asyncio"
+
+
+def test_device_cli(tmp_path, monkeypatch, capsys):
+    db = tmp_path / "registry.db"
+    cfg = tmp_path / "registry.toml"
+    cfg.write_text(f'db = "{db}"\n')
+    monkeypatch.setenv("BRIGHT_REGISTRY_CONFIG", str(cfg))
+
+    main(["add-device", "phone"])
+    token = capsys.readouterr().out.strip()
+    with pytest.raises(SystemExit):
+        main(["add-device", "phone"])
+    main(["devices"])
+    assert capsys.readouterr().out.strip() == "phone"
+    assert Store(db).token_device(token) == "phone"
+
+    main(["revoke-device", "phone"])
+    assert Store(db).token_device(token) is None
+    with pytest.raises(SystemExit):
+        main(["revoke-device", "phone"])
