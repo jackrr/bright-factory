@@ -4,18 +4,20 @@ import secrets
 import sqlite3
 import sys
 from contextlib import asynccontextmanager
+from pathlib import Path
 
 import uvicorn
 from fastapi import FastAPI
 
-from bright_registry import chat_api, config, sessions_mcp
+from bright_registry import chat_api, config, sessions_mcp, web
 from bright_registry.notifier import Notifier, Ntfy
 from bright_registry.registry import Registry
 from bright_registry.store import Store
 
 
-def create_app(registry: Registry | None = None) -> FastAPI:
-    """Without a registry, builds one from the config and owns its store."""
+def create_app(registry: Registry | None = None, web_root: Path | None = None) -> FastAPI:
+    """Without a registry, builds one from the config and owns its store. With
+    web_root, serves the browser client at /."""
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
@@ -53,6 +55,8 @@ def create_app(registry: Registry | None = None) -> FastAPI:
     chat_api.mount(app)
     mcp, endpoint = sessions_mcp.create(lambda: app.state.registry)
     app.router.add_route(sessions_mcp.PATH, endpoint, methods=["GET", "POST", "DELETE"])
+    if web_root:
+        web.mount(app, web_root)
     return app
 
 
@@ -74,7 +78,7 @@ def main(argv: list[str] | None = None) -> None:
 
     if args.command in (None, "serve"):
         uvicorn.run(
-            app,
+            create_app(web_root=config.load().web_root),
             host=os.environ.get("BRIGHT_REGISTRY_HOST", "127.0.0.1"),
             port=int(os.environ.get("BRIGHT_REGISTRY_PORT", "8100")),
         )

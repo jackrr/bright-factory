@@ -18,6 +18,7 @@ class Config:
     harnesses: dict[str, AcpHarness] = field(default_factory=dict)
     ntfy: NtfyConfig | None = None
     web_url: str | None = None
+    web_root: Path | None = None
 
 
 def load(env: dict[str, str] = os.environ) -> Config:
@@ -26,6 +27,7 @@ def load(env: dict[str, str] = os.environ) -> Config:
     db = "/var/lib/bright-registry/registry.db"
     sessions_mcp_url = "http://127.0.0.1:8100/mcp"
     web_url = "https://bright.example"  # the browser client, for push deep links
+    web_root = "/path/to/clients/web/dist"  # the built browser client, served at /
 
     [harness.claude-code]
     command = "claude-code-acp"
@@ -55,6 +57,7 @@ def load(env: dict[str, str] = os.environ) -> Config:
         },
         ntfy=_ntfy(raw["ntfy"], env) if "ntfy" in raw else None,
         web_url=raw.get("web_url"),
+        web_root=Path(raw["web_root"]) if "web_root" in raw else None,
     )
 
 

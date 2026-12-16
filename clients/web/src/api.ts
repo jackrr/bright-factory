@@ -1,0 +1,155 @@
+import type {
+  Conversation,
+  DecideRequest,
+  Inbox,
+  Message,
+  Part,
+  SendResponse,
+  Session,
+  StartRequest,
+  StreamEvent,
+  Transcript,
+} from "@bright-factory/protocol";
+import { SseParser } from "./sse.ts";
+
+export class Unauthorized extends Error {}
+
+export class ApiError extends Error {
+  status: number;
+  constructor(status: number, detail: string) {
+    super(detail);
+    this.status = status;
+  }
+}
+
+export interface StreamOptions {
+  after?: number;
+  signal: AbortSignal;
+  onEvent: (event: StreamEvent) => void;
+  onConnected?: (connected: boolean) => void;
+  onUnauthorized?: () => void;
+}
+
+const SILENCE_MS = 60_000;
+
+/** The registry's chat API (/api/v1). */
+export class Api {
+  readonly token: string;
+  private readonly base: string;
+
+  constructor(token: string, base = "/api/v1") {
+    this.token = token;
+    this.base = base;
+  }
+
+  inbox(): Promise<Inbox> {
+    return this.request("GET", "/inbox");
+  }
+
+  start(req: StartRequest): Promise<Session> {
+    return this.request("POST", "/sessions", req);
+  }
+
+  conversation(id: string): Promise<Conversation> {
+    return this.request("GET", `/sessions/${id}`);
+  }
+
+  transcript(id: string, after = 0): Promise<Transcript> {
+    return this.request("GET", `/sessions/${id}/transcript?after=${after}`);
+  }
+
+  send(id: string, parts: Part[], questionId?: string): Promise<SendResponse> {
+    return this.request("POST", `/sessions/${id}/messages`, {
+      parts,
+      ...(questionId && { question_id: questionId }),
+    });
+  }
+
+  decide(id: string, approvalId: string, decision: DecideRequest["decision"]): Promise<Message> {
+    return this.request("POST", `/sessions/${id}/approvals/${approvalId}`, { decision });
+  }
+
+  read(id: string, seq: number): Promise<void> {
+    return this.request("POST", `/sessions/${id}/read`, { seq });
+  }
+
+  /** Follows an SSE endpoint until aborted, reconnecting from the last message seq. */
+  async stream(path: string, opts: StreamOptions): Promise<void> {
+    let after = opts.after ?? 0;
+    let backoff = 1000;
+    while (!opts.signal.aborted) {
+      const attempt = new AbortController();
+      const abort = () => attempt.abort();
+      opts.signal.addEventListener("abort", abort);
+      let watchdog = setTimeout(abort, SILENCE_MS);
+      try {
+        const url = `${this.base}${path}${path.includes("?") ? "&" : "?"}after=${after}`;
+        const res = await fetch(url, {
+          headers: { ...this.auth(), Accept: "text/event-stream" },
+          signal: attempt.signal,
+        });
+        if (res.status === 401) {
+          opts.onUnauthorized?.();
+          return;
+        }
+        if (!res.ok || !res.body) throw new ApiError(res.status, res.statusText);
+        opts.onConnected?.(true);
+        backoff = 1000;
+        const parser = new SseParser();
+        const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
+        while (true) {
+          const { value, done } = await reader.read();
+          if (done) break;
+          clearTimeout(watchdog);
+          watchdog = setTimeout(abort, SILENCE_MS);
+          for (const e of parser.feed(value)) {
+            if (e.id) after = Math.max(after, Number(e.id));
+            opts.onEvent(JSON.parse(e.data) as StreamEvent);
+          }
+        }
+      } catch (err) {
+        if (opts.signal.aborted) return;
+        if (!(err instanceof DOMException || err instanceof TypeError || err instanceof ApiError)) {
+          throw err;
+        }
+      } finally {
+        clearTimeout(watchdog);
+        opts.signal.removeEventListener("abort", abort);
+      }
+      opts.onConnected?.(false);
+      await sleep(backoff, opts.signal);
+      backoff = Math.min(backoff * 2, 15_000);
+    }
+  }
+
+  private auth(): Record<string, string> {
+    return { Authorization: `Bearer ${this.token}` };
+  }
+
+  private async request<T>(method: string, path: string, body?: unknown): Promise<T> {
+    const res = await fetch(this.base + path, {
+      method,
+      headers: {
+        ...this.auth(),
+        ...(body !== undefined && { "Content-Type": "application/json" }),
+      },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+    if (res.status === 401) throw new Unauthorized();
+    if (!res.ok) {
+      const detail = await res.json().then((b) => b.detail, () => res.statusText);
+      throw new ApiError(res.status, String(detail));
+    }
+    return res.status === 204 ? (undefined as T) : res.json();
+  }
+}
+
+function sleep(ms: number, signal: AbortSignal): Promise<void> {
+  return new Promise((resolve) => {
+    const t = setTimeout(resolve, ms);
+    signal.addEventListener("abort", () => {
+      clearTimeout(t);
+      resolve();
+    }, { once: true });
+  });
+}
