@@ -33,7 +33,7 @@ from bright_registry.registry import (
     message_event,
 )
 
-ATTENTION = ["needs-me", "working", "failed", "idle", "done"]
+ATTENTION = ["needs-me", "working", "failed", "done"]
 
 
 def _registry(request: Request) -> Registry:
@@ -77,7 +77,9 @@ def _handler(status: int):
 @router.get("/inbox", **EXCLUDE_UNSET)
 async def inbox(registry: Reg) -> Inbox:
     conversations = [conversation(registry, s) for s in registry.store.roots()]
-    conversations.sort(key=lambda c: (_attention(c), -(c.last_seq or 0)))
+    conversations.sort(
+        key=lambda c: (ATTENTION.index(c.attention.root), -(c.last_seq or 0))
+    )
     return Inbox(conversations=conversations)
 
 
@@ -128,20 +130,26 @@ async def stream_all(registry: Reg) -> AsyncIterator[ServerSentEvent]:
 
 @router.post("/sessions/{session_id}/messages", **EXCLUDE_UNSET)
 async def send(session_id: str, req: SendRequest, registry: Reg) -> SendResponse:
+    """Replying reads the session's transcript up to now."""
     registry.session(session_id)
     queued = registry.busy(session_id)
     if req.question_id is None:
-        return SendResponse(message=registry.send(ME, session_id, req.parts), queued=queued)
-    q = registry.question(req.question_id)
-    if q.asker_id != session_id:
-        raise RegistryError(f"question {q.id} was not asked by session {session_id}")
-    text = "\n\n".join(p.root.text for p in req.parts if p.root.type == "text")
-    return SendResponse(message=registry.answer(ME, q.id, text), queued=queued)
+        message = registry.send(ME, session_id, req.parts)
+    else:
+        q = registry.question(req.question_id)
+        if q.asker_id != session_id:
+            raise RegistryError(f"question {q.id} was not asked by session {session_id}")
+        text = "\n\n".join(p.root.text for p in req.parts if p.root.type == "text")
+        message = registry.answer(ME, q.id, text)
+    registry.mark_read(session_id)
+    return SendResponse(message=message, queued=queued)
 
 
 @router.post("/sessions/{session_id}/approvals/{approval_id}", **EXCLUDE_UNSET)
 async def decide(session_id: str, approval_id: str, req: DecideRequest, registry: Reg) -> Message:
-    return registry.decide(session_id, approval_id, req.decision)
+    message = registry.decide(session_id, approval_id, req.decision)
+    registry.mark_read(session_id)
+    return message
 
 
 @router.post("/sessions/{session_id}/read", status_code=204)
@@ -156,6 +164,7 @@ def conversation(registry: Registry, session: Session) -> Conversation:
     return Conversation(
         session=session,
         tree=tree,
+        attention=registry.attention([session, *tree]),
         last_seq=registry.store.last_seq([session.id, *(s.id for s in tree)]),
         read_seq=read,
         unread=(registry.store.last_seq_not_from_me(session.id) or 0) > read,
@@ -184,15 +193,6 @@ async def session_events(
                     event.session_id == session_id
                 ):
                     yield event
-
-
-def _attention(c: Conversation) -> int:
-    statuses = {s.status.root for s in (c.session, *c.tree)}
-    if "needs-me" in statuses:
-        return 0
-    if statuses & {"working", "waiting-on-parent"}:
-        return 1
-    return ATTENTION.index(c.session.status.root)
 
 
 def _sse(event: BusEvent) -> ServerSentEvent:

@@ -7,9 +7,17 @@ from bright_registry.acp import AcpHarness
 
 
 @dataclass
+class NtfyConfig:
+    url: str
+    token: str | None = None
+
+
+@dataclass
 class Config:
     db: Path
     harnesses: dict[str, AcpHarness] = field(default_factory=dict)
+    ntfy: NtfyConfig | None = None
+    web_url: str | None = None
 
 
 def load(env: dict[str, str] = os.environ) -> Config:
@@ -17,12 +25,17 @@ def load(env: dict[str, str] = os.environ) -> Config:
 
     db = "/var/lib/bright-registry/registry.db"
     sessions_mcp_url = "http://127.0.0.1:8100/mcp"
+    web_url = "https://bright.example"  # the browser client, for push deep links
 
     [harness.claude-code]
     command = "claude-code-acp"
     args = []
     cwd = "/srv/work"
     env = { }
+
+    [ntfy]
+    url = "https://ntfy.example/bright"  # the topic
+    token_file = "/run/secrets/ntfy-token"  # default: $CREDENTIALS_DIRECTORY/ntfy-token
     """
     path = env.get("BRIGHT_REGISTRY_CONFIG")
     raw = tomllib.loads(Path(path).read_text()) if path else {}
@@ -40,4 +53,15 @@ def load(env: dict[str, str] = os.environ) -> Config:
             )
             for name, h in raw.get("harness", {}).items()
         },
+        ntfy=_ntfy(raw["ntfy"], env) if "ntfy" in raw else None,
+        web_url=raw.get("web_url"),
     )
+
+
+def _ntfy(raw: dict, env: dict[str, str]) -> NtfyConfig:
+    token_file = raw.get("token_file")
+    if token_file is None:
+        default = Path(env.get("CREDENTIALS_DIRECTORY", "/nonexistent")) / "ntfy-token"
+        token_file = default if default.exists() else None
+    token = Path(token_file).read_text().strip() if token_file else None
+    return NtfyConfig(url=raw["url"], token=token)

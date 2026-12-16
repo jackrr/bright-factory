@@ -6,6 +6,13 @@
  */
 
 /**
+ * What a conversation needs from me, from its whole tree: needs-me when any session in it needs me; else working when any is working, waiting on its parent or mid-turn; else failed when the top-level session failed; else done.
+ *
+ * This interface was referenced by `Chat`'s JSON-Schema
+ * via the `definition` "Attention".
+ */
+export type Attention = "needs-me" | "working" | "failed" | "done";
+/**
  * This interface was referenced by `Session`'s JSON-Schema
  * via the `definition` "Origin".
  */
@@ -52,6 +59,7 @@ export interface Conversation {
    * The session's descendants, oldest first.
    */
   tree: Session[];
+  attention: Attention;
   /**
    * Seq of the newest message anywhere in the tree.
    */
@@ -86,7 +94,7 @@ export interface Session {
   created_at: string;
 }
 /**
- * Top-level conversations: needs-me first, then working, failed, idle and done; newest activity first within each.
+ * Top-level conversations by attention: needs-me, working, failed, then done; newest activity first within each.
  *
  * This interface was referenced by `Chat`'s JSON-Schema
  * via the `definition` "Inbox".

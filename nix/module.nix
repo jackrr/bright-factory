@@ -49,6 +49,13 @@ in
       };
       description = "Registry config (TOML). The database defaults to the service's state directory.";
     };
+
+    ntfyTokenFile = lib.mkOption {
+      type = lib.types.nullOr lib.types.str;
+      default = null;
+      example = "/run/secrets/ntfy-token";
+      description = "Access token for the ntfy topic in settings.ntfy.url, passed to the service as a credential.";
+    };
   };
 
   config = lib.mkIf cfg.enable {
@@ -72,6 +79,7 @@ in
 
       serviceConfig = {
         ExecStart = "${cfg.package}/bin/bright-registry";
+        LoadCredential = lib.optional (cfg.ntfyTokenFile != null) "ntfy-token:${cfg.ntfyTokenFile}";
         Restart = "on-failure";
 
         DynamicUser = true;

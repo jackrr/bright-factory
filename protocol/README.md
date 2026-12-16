@@ -39,9 +39,16 @@ sudo bright-registry revoke-device phone
 
 Errors are `{"detail": "..."}` with 400 (bad request, e.g. unknown harness), 401, 403 or 404.
 
-- **Inbox.** Lists the top-level sessions (`parent_id` null), each with its tree. Order: a tree with a `needs-me` session, then one with a working session, then by the top-level session's status (`failed`, `idle`, `done`). Within each group, the newest activity comes first. `unread` is true when the top-level transcript has a message I didn't send after `read_seq`.
+- **Inbox.** Lists the top-level sessions (`parent_id` null), each with its tree, ordered by `attention`. Within each attention, the newest activity comes first. `unread` is true when the top-level transcript has a message I didn't send after `read_seq`.
+- **Attention.** Each `Conversation` carries one, from its whole tree:
+  - `needs-me`: some session in the tree needs me (a question or an approval).
+  - `working`: some session is working, waiting on its parent, or mid-turn.
+  - `failed`: the top-level session failed.
+  - `done`: nothing is running and nothing needs me.
+
+  When a conversation becomes `needs-me`, `done` or `failed`, the registry pushes a notification to ntfy. It opens `<web_url>/sessions/<id>` in the browser client.
 - **Start.** Creates a top-level session. `harness` defaults to `assistant`. `parts`, when given, are its first message.
-- **Send.** Works on any session in any tree, which is how a client attaches to a child and steps in. To answer a question, send to the session that asked and set `question_id`. The answer is the text of the text parts. `queued` is true when the session was mid-turn. The message then waits for the next turn, and enters the transcript (and the stream) only when that turn starts.
+- **Send.** Works on any session in any tree, which is how a client attaches to a child and steps in. To answer a question, send to the session that asked and set `question_id`. The answer is the text of the text parts. `queued` is true when the session was mid-turn. The message then waits for the next turn, and enters the transcript (and the stream) only when that turn starts. Sending also marks the session read up to its latest message, as does deciding an approval.
 - **Approve.** When an agent asks permission for an action, its session posts an `approval` part with no `decision` and goes to `needs-me`. Approvals always come to me, even from a child session, never to its parent. `tool_call_id` names the tool call it's for, so a live client can show it on that call; a client that missed the call's `tool-call` events shows `action` instead. Deciding posts the same part with `decision` set, sent by me, and the session goes back to `working`, or to whatever else it is waiting on. A pending approval lasts only as long as the agent's turn, so after a restart deciding it returns 404.
 - **Read.** Moves the session's read cursor forward to `seq`. It never moves back. Every connected device gets a `read` event.
 

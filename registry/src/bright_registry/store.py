@@ -282,6 +282,15 @@ class Store:
             f"SELECT max(seq) FROM events WHERE session_id IN ({marks})", session_ids
         ).fetchone()[0]
 
+    def last_message(self, session_ids: list[str], role: str) -> Message | None:
+        marks = ",".join("?" * len(session_ids))
+        row = self.db.execute(
+            f"SELECT message FROM events WHERE session_id IN ({marks}) "
+            "AND message ->> '$.role' = ? ORDER BY seq DESC LIMIT 1",
+            [*session_ids, role],
+        ).fetchone()
+        return row and Message.model_validate_json(row[0])
+
     def last_seq_not_from_me(self, session_id: str) -> int | None:
         return self.db.execute(
             "SELECT max(seq) FROM events WHERE session_id = ? AND ("

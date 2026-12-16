@@ -9,6 +9,7 @@ import uvicorn
 from fastapi import FastAPI
 
 from bright_registry import chat_api, config, sessions_mcp
+from bright_registry.notifier import Notifier, Ntfy
 from bright_registry.registry import Registry
 from bright_registry.store import Store
 
@@ -18,12 +19,16 @@ def create_app(registry: Registry | None = None) -> FastAPI:
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
-        store = None
+        store = ntfy = notifier = None
         reg = registry
         if reg is None:
             cfg = config.load()
             store = Store(cfg.db)
             reg = Registry(store, cfg.harnesses)
+            if cfg.ntfy:
+                ntfy = Ntfy(cfg.ntfy.url, cfg.ntfy.token, cfg.web_url)
+                notifier = Notifier(reg, ntfy)
+                notifier.start()
         app.state.registry = reg
         reg.resume()
         try:
@@ -31,6 +36,9 @@ def create_app(registry: Registry | None = None) -> FastAPI:
                 yield
         finally:
             await reg.shutdown()
+            if notifier:
+                await notifier.aclose()
+                await ntfy.aclose()
             if store:
                 store.close()
 

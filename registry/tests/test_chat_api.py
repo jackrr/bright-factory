@@ -177,6 +177,7 @@ def test_inbox_order_and_unread(client, registry, harness):
 
     convos = client.get("/api/v1/inbox").json()["conversations"]
     assert [c["session"]["id"] for c in convos] == [parent.id, busy.id, replied, done.id]
+    assert [c["attention"] for c in convos] == ["needs-me", "working", "done", "done"]
     by_id = {c["session"]["id"]: c for c in convos}
     assert by_id[replied]["unread"] is True
     assert by_id[busy.id]["unread"] is False
@@ -188,6 +189,32 @@ def test_inbox_order_and_unread(client, registry, harness):
     assert again["unread"] is False and again["read_seq"] == seq
 
     client.portal.call(gate.set)
+    idle(client, registry)
+
+
+def test_replying_reads_the_conversation(client, registry, harness):
+    async def asks(turn):
+        await turn.request_approval("deploy", None)
+
+    sid = client.post("/api/v1/sessions", json=say("hi")).json()["id"]
+    idle(client, registry)
+    before = client.get(f"/api/v1/sessions/{sid}").json()
+    assert before["unread"] is True
+
+    client.post(f"/api/v1/sessions/{sid}/messages", json=say("thanks"))
+    assert client.get(f"/api/v1/sessions/{sid}").json()["read_seq"] >= before["last_seq"]
+    idle(client, registry)
+
+    harness.behavior[sid] = asks
+    client.post(f"/api/v1/sessions/{sid}/messages", json=say("ship it"))
+    on_loop(client, asyncio.sleep, 0)
+    convo = client.get(f"/api/v1/sessions/{sid}").json()
+    assert convo["attention"] == "needs-me" and convo["unread"] is True
+    approval = client.get(f"/api/v1/sessions/{sid}/transcript").json()["events"][-1]
+    approval_id = approval["message"]["parts"][0]["approval_id"]
+    client.post(f"/api/v1/sessions/{sid}/approvals/{approval_id}", json={"decision": "approved"})
+    convo = client.get(f"/api/v1/sessions/{sid}").json()
+    assert convo["unread"] is False and convo["read_seq"] == convo["last_seq"]
     idle(client, registry)
 
 

@@ -20,6 +20,16 @@ class Chat(RootModel[Any]):
     ]
 
 
+class Attention(RootModel[Literal['needs-me', 'working', 'failed', 'done']]):
+    root: Annotated[
+        Literal['needs-me', 'working', 'failed', 'done'],
+        Field(
+            description='What a conversation needs from me, from its whole tree: needs-me when any session in it needs me; else working when any is working, waiting on its parent or mid-turn; else failed when the top-level session failed; else done.',
+            title='Attention',
+        ),
+    ]
+
+
 class ReadRequest(BaseModel):
     model_config = ConfigDict(
         extra='forbid',
@@ -79,6 +89,7 @@ class Conversation(BaseModel):
         list[session_schema.Session],
         Field(description="The session's descendants, oldest first."),
     ]
+    attention: Attention
     last_seq: Annotated[
         int | None, Field(description='Seq of the newest message anywhere in the tree.')
     ]

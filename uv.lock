@@ -92,6 +92,7 @@ dependencies = [
     { name = "agent-client-protocol" },
     { name = "bright-protocol" },
     { name = "fastapi" },
+    { name = "httpx" },
     { name = "mcp" },
     { name = "uvicorn" },
 ]
@@ -101,6 +102,7 @@ requires-dist = [
     { name = "agent-client-protocol", specifier = ">=1.1" },
     { name = "bright-protocol", editable = "protocol/python" },
     { name = "fastapi" },
+    { name = "httpx" },
     { name = "mcp", specifier = ">=2" },
     { name = "uvicorn" },
 ]

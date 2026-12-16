@@ -100,6 +100,23 @@ class Registry:
     def tree(self, root_id: str) -> list[Session]:
         return [self.session(root_id), *self.store.descendants(root_id)]
 
+    def root(self, session_id: str) -> Session:
+        s = self.session(session_id)
+        while s.parent_id is not ME:
+            s = self.session(s.parent_id)
+        return s
+
+    def attention(self, tree: list[Session]) -> str:
+        """Attention of the conversation whose session and descendants are tree."""
+        statuses = {s.status.root for s in tree}
+        if "needs-me" in statuses:
+            return "needs-me"
+        if statuses & {"working", "waiting-on-parent"} or any(
+            self.busy(s.id) for s in tree
+        ):
+            return "working"
+        return "failed" if tree[0].status.root == "failed" else "done"
+
     def transcript(self, session_id: str, after: int = 0) -> list[Event]:
         self.session(session_id)
         return self.store.events(session_id, after)
@@ -230,8 +247,13 @@ class Registry:
         self._settle(session_id)
         return m
 
-    def mark_read(self, session_id: str, seq: int) -> None:
+    def mark_read(self, session_id: str, seq: int | None = None) -> None:
+        """Moves the read cursor forward to seq, or to the end of the transcript."""
         self.session(session_id)
+        if seq is None:
+            seq = self.store.last_seq([session_id]) or 0
+            if seq <= self.store.read_seq(session_id):
+                return
         self.store.mark_read(session_id, seq)
         self.bus.publish(
             ReadEvent(type="read", session_id=session_id, seq=self.store.read_seq(session_id))

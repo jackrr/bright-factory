@@ -4,12 +4,18 @@
   "title": "Chat",
   "description": "Bodies of the chat API (/api/v1), the registry's client protocol. See protocol/README.md.",
   "$defs": {
+    "Attention": {
+      "title": "Attention",
+      "description": "What a conversation needs from me, from its whole tree: needs-me when any session in it needs me; else working when any is working, waiting on its parent or mid-turn; else failed when the top-level session failed; else done.",
+      "type": "string",
+      "enum": ["needs-me", "working", "failed", "done"]
+    },
     "Conversation": {
       "title": "Conversation",
       "description": "A session and the tree under it. In the inbox, session is a top-level session.",
       "type": "object",
       "additionalProperties": false,
-      "required": ["session", "tree", "last_seq", "read_seq", "unread"],
+      "required": ["session", "tree", "attention", "last_seq", "read_seq", "unread"],
       "properties": {
         "session": { "$ref": "session.schema.json" },
         "tree": {
@@ -17,6 +23,7 @@
           "type": "array",
           "items": { "$ref": "session.schema.json" }
         },
+        "attention": { "$ref": "#/$defs/Attention" },
         "last_seq": {
           "type": ["integer", "null"],
           "description": "Seq of the newest message anywhere in the tree."
@@ -33,7 +40,7 @@
     },
     "Inbox": {
       "title": "Inbox",
-      "description": "Top-level conversations: needs-me first, then working, failed, idle and done; newest activity first within each.",
+      "description": "Top-level conversations by attention: needs-me, working, failed, then done; newest activity first within each.",
       "type": "object",
       "additionalProperties": false,
       "required": ["conversations"],

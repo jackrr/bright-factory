@@ -1,0 +1,139 @@
+import asyncio
+
+import httpx
+import pytest
+from test_registry import FakeHarness, text
+
+from bright_registry import config
+from bright_registry.notifier import Notifier, Ntfy, Push
+from bright_registry.registry import ME, Registry
+from bright_registry.store import Store
+
+pytestmark = pytest.mark.anyio
+
+
+@pytest.fixture
+def anyio_backend():
+    return "asyncio"
+
+
+@pytest.fixture
+def harness():
+    return FakeHarness()
+
+
+@pytest.fixture
+def registry(harness):
+    return Registry(Store(), {"fake": harness})
+
+
+@pytest.fixture
+async def pushes(registry):
+    sent: list[Push] = []
+
+    async def send(push):
+        sent.append(push)
+
+    notifier = Notifier(registry, send)
+    notifier.start()
+    yield sent
+    await notifier.aclose()
+
+
+async def settle(registry):
+    await registry.idle()
+    for _ in range(5):
+        await asyncio.sleep(0)
+
+
+async def test_pushes_when_a_turn_finishes(registry, pushes):
+    s = registry.create_session(ME, harness="fake", task=[text("hi")])
+    await settle(registry)
+    assert pushes == [Push(session_id=s.id, attention="done", title="Done", message="ok")]
+
+
+async def test_no_push_for_a_conversation_that_never_ran(registry, pushes):
+    registry.create_session(ME, harness="fake")
+    await settle(registry)
+    assert pushes == []
+
+
+async def test_pushes_needs_me_then_done(registry, harness, pushes):
+    async def asks(turn):
+        await turn.request_approval("rm -rf build", None)
+        turn.emit([text("cleaned")])
+
+    top = registry.create_session(ME, harness="fake")
+    child = registry.create_session(top.id, harness="fake")
+    harness.behavior[child.id] = asks
+    registry.send(ME, child.id, [text("clean up")])
+    for _ in range(5):
+        await asyncio.sleep(0)
+
+    assert [(p.session_id, p.attention) for p in pushes] == [(top.id, "needs-me")]
+    assert pushes[0].message.endswith("rm -rf build: requested")
+    approval_id = next(iter(registry._approvals))
+    registry.decide(child.id, approval_id, "approved")
+    await settle(registry)
+    assert [(p.attention, p.message) for p in pushes[1:]] == [("done", "cleaned")]
+
+
+async def test_child_finishing_waits_for_the_parent(registry, harness, pushes):
+    gate = asyncio.Event()
+
+    async def child_work(turn):
+        await gate.wait()
+        turn.emit([text("child done")])
+        registry.close(turn.session.id, turn.session.id)
+
+    top = registry.create_session(ME, harness="fake")
+    child = registry.create_session(top.id, harness="fake")
+    harness.behavior[child.id] = child_work
+    registry.send(top.id, child.id, [text("go")])
+    await asyncio.sleep(0)
+    gate.set()
+    await settle(registry)
+
+    assert [(p.attention, p.message) for p in pushes] == [("done", "ok")]
+    assert harness.prompts(top.id) == [[f"Session {child.id} is now done."]]
+
+
+async def test_pushes_failed(registry, harness, pushes):
+    async def crash(turn):
+        raise RuntimeError("boom")
+
+    s = registry.create_session(ME, harness="fake")
+    harness.behavior[s.id] = crash
+    registry.send(ME, s.id, [text("go")])
+    await settle(registry)
+    assert [p.attention for p in pushes] == ["failed"]
+
+
+async def test_ntfy_deep_links_to_the_conversation():
+    requests: list[httpx.Request] = []
+    ntfy = Ntfy("https://ntfy.example/bright", "tok", "https://bright.example/")
+    ntfy.client = httpx.AsyncClient(
+        transport=httpx.MockTransport(lambda r: requests.append(r) or httpx.Response(200))
+    )
+    await ntfy(Push(session_id="s1", attention="needs-me", title="Needs you", message="ok to buy?"))
+    await ntfy.aclose()
+
+    [r] = requests
+    assert str(r.url) == "https://ntfy.example/bright"
+    assert r.content == b"ok to buy?"
+    assert r.headers["Title"] == "Needs you"
+    assert r.headers["Priority"] == "high"
+    assert r.headers["Click"] == "https://bright.example/sessions/s1"
+    assert r.headers["Authorization"] == "Bearer tok"
+
+
+def test_ntfy_config(tmp_path):
+    cfg = tmp_path / "registry.toml"
+    cfg.write_text('web_url = "https://bright.example"\n[ntfy]\nurl = "https://ntfy.example/b"\n')
+    (tmp_path / "ntfy-token").write_text("secret\n")
+
+    c = config.load({"BRIGHT_REGISTRY_CONFIG": str(cfg), "CREDENTIALS_DIRECTORY": str(tmp_path)})
+    assert c.ntfy == config.NtfyConfig(url="https://ntfy.example/b", token="secret")
+    assert c.web_url == "https://bright.example"
+    assert config.load({"BRIGHT_REGISTRY_CONFIG": str(cfg)}).ntfy.token is None
+    assert config.load({}).ntfy is None

@@ -1,4 +1,5 @@
 from bright_protocol.chat_schema import (
+    Attention,
     Conversation,
     DecideRequest,
     Inbox,
@@ -36,6 +37,7 @@ __all__ = [
     "ApprovalPart",
     "ArtifactPart",
     "Asked",
+    "Attention",
     "Conversation",
     "DecideRequest",
     "FilePart",

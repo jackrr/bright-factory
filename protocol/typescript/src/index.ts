@@ -1,6 +1,7 @@
 export * from "./message.ts";
 export * from "./session.ts";
 export type {
+  Attention,
   Conversation,
   DecideRequest,
   Inbox,
