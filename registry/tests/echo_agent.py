@@ -3,7 +3,16 @@ import uuid
 from typing import Any
 
 from acp import InitializeResponse, NewSessionResponse, PromptResponse, run_agent
-from acp.schema import AgentMessageChunk, TextContentBlock
+from acp.schema import (
+    AgentMessageChunk,
+    AllowedOutcome,
+    PermissionOption,
+    TextContentBlock,
+    ToolCallLocation,
+    ToolCallProgress,
+    ToolCallStart,
+    ToolCallUpdate,
+)
 
 
 class EchoAgent:
@@ -24,6 +33,35 @@ class EchoAgent:
             f"{s.name}:{s.headers[0].value[:7]}" for s in self.mcp[session_id]
         )
         texts = " / ".join(b.text for b in prompt)
+        if texts.startswith("may I "):
+            r = await self.conn.request_permission(
+                session_id=session_id,
+                tool_call=ToolCallUpdate(tool_call_id="t1", title=texts.removeprefix("may I ")),
+                options=[
+                    PermissionOption(option_id="yes", name="Allow", kind="allow_once"),
+                    PermissionOption(option_id="no", name="Reject", kind="reject_once"),
+                ],
+            )
+            texts = r.outcome.option_id if isinstance(r.outcome, AllowedOutcome) else "cancelled"
+        if texts.startswith("read "):
+            path = texts.removeprefix("read ")
+            await self.conn.session_update(
+                session_id,
+                ToolCallStart(
+                    session_update="tool_call",
+                    tool_call_id="t2",
+                    title=f"Read {path}",
+                    kind="read",
+                    status="in_progress",
+                    locations=[ToolCallLocation(path=path)],
+                ),
+            )
+            await self.conn.session_update(
+                session_id,
+                ToolCallProgress(
+                    session_update="tool_call_update", tool_call_id="t2", status="completed"
+                ),
+            )
         await self.conn.session_update(
             session_id,
             AgentMessageChunk(

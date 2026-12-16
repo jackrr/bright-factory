@@ -78,6 +78,12 @@ class ApprovalPart(BaseModel):
     type: Literal['approval']
     approval_id: str
     action: str
+    tool_call_id: Annotated[
+        str | None,
+        Field(
+            description='The tool call this approval is for, as in its tool-call stream events.'
+        ),
+    ] = None
     decision: Literal['approved', 'denied'] | None = None
 
 

@@ -1,4 +1,20 @@
-from bright_protocol.message import (
+from bright_protocol.chat_schema import (
+    Conversation,
+    DecideRequest,
+    Inbox,
+    MessageEvent,
+    ReadEvent,
+    ReadRequest,
+    SendRequest,
+    SendResponse,
+    SessionEvent,
+    StartRequest,
+    StreamEvent,
+    TextDeltaEvent,
+    ToolCallEvent,
+    Transcript,
+)
+from bright_protocol.message_schema import (
     AnswerPart,
     ApprovalPart,
     ArtifactPart,
@@ -11,21 +27,35 @@ from bright_protocol.message import (
     StatusPart,
     TextPart,
 )
-from bright_protocol.session import Origin, Session, SessionStatus
+from bright_protocol.session_schema import Origin, Session, SessionStatus
 
 __all__ = [
     "AnswerPart",
     "ApprovalPart",
     "ArtifactPart",
+    "Conversation",
+    "DecideRequest",
     "FilePart",
+    "Inbox",
     "LinkPart",
     "Message",
+    "MessageEvent",
     "Origin",
     "Part",
     "QuestionPart",
+    "ReadEvent",
+    "ReadRequest",
     "Role",
+    "SendRequest",
+    "SendResponse",
     "Session",
+    "SessionEvent",
     "SessionStatus",
+    "StartRequest",
     "StatusPart",
+    "StreamEvent",
+    "TextDeltaEvent",
     "TextPart",
+    "ToolCallEvent",
+    "Transcript",
 ]

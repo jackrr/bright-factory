@@ -1,6 +1,6 @@
 import logging
 import os
-from collections.abc import Mapping, Sequence
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from contextlib import AsyncExitStack
 from dataclasses import dataclass, field
 from typing import Any
@@ -16,8 +16,11 @@ from acp.schema import (
     Implementation,
     PermissionOption,
     TextContentBlock,
+    ToolCallProgress,
+    ToolCallStart,
+    ToolCallUpdate,
 )
-from bright_protocol import Message, TextPart
+from bright_protocol import Message, TextPart, ToolCallEvent
 
 from bright_registry.harness import Turn, message_text
 
@@ -30,22 +33,35 @@ class _Client:
     def __init__(self) -> None:
         self.collecting = True
         self.chunks: list[str] = []
+        self.on_chunk: Callable[[str], None] = lambda text: None
+        self.on_tool_call: Callable[[ToolCallStart | ToolCallProgress], None] = lambda u: None
+        self.request_approval: Callable[[str, str | None], Awaitable[bool]] = _deny
 
     async def session_update(self, session_id: str, update: Any, **kwargs: Any) -> None:
-        if (
-            self.collecting
-            and isinstance(update, AgentMessageChunk)
-            and isinstance(update.content, TextContentBlock)
-        ):
-            self.chunks.append(update.content.text)
+        if not self.collecting:
+            return
+        match update:
+            case AgentMessageChunk(content=TextContentBlock(text=text)):
+                self.chunks.append(text)
+                self.on_chunk(text)
+            case ToolCallStart() | ToolCallProgress():
+                self.on_tool_call(update)
 
     async def request_permission(
-        self, session_id: str, tool_call: Any, options: list[PermissionOption], **kwargs: Any
+        self,
+        session_id: str,
+        tool_call: ToolCallUpdate,
+        options: list[PermissionOption],
+        **kwargs: Any,
     ) -> RequestPermissionResponse:
-        allow = next((o for o in options if o.kind == "allow_once"), None) or next(
-            (o for o in options if o.kind.startswith("allow")), None
+        approved = await self.request_approval(_action(tool_call), tool_call.tool_call_id)
+        kinds = ("allow_once", "allow_always") if approved else ("reject_once", "reject_always")
+        option = next((o for k in kinds for o in options if o.kind == k), None)
+        outcome = (
+            AllowedOutcome(option_id=option.option_id, outcome="selected")
+            if option
+            else DeniedOutcome(outcome="cancelled")
         )
-        outcome = AllowedOutcome(option_id=allow.option_id) if allow else DeniedOutcome()
         return RequestPermissionResponse(outcome=outcome)
 
     def take_reply(self) -> str:
@@ -87,6 +103,11 @@ class AcpHarness:
                 replay = turn.history()
         try:
             agent.client.take_reply()
+            agent.client.on_chunk = turn.emit_delta
+            agent.client.on_tool_call = lambda u: turn.emit_tool_call(
+                _tool_call_event(turn.session.id, u)
+            )
+            agent.client.request_approval = turn.request_approval
             await agent.conn.prompt(
                 session_id=agent.acp_session_id, prompt=_blocks(replay, turn.prompt)
             )
@@ -150,6 +171,29 @@ class AcpHarness:
                 headers=[HttpHeader(name="Authorization", value=f"Bearer {token}")],
             )
         ]
+
+
+async def _deny(action: str, tool_call_id: str | None) -> bool:
+    return False
+
+
+def _action(tool_call: ToolCallUpdate) -> str:
+    return tool_call.title or tool_call.name or tool_call.kind or tool_call.tool_call_id
+
+
+def _tool_call_event(session_id: str, u: ToolCallStart | ToolCallProgress) -> ToolCallEvent:
+    fields = {
+        "title": u.title,
+        "kind": u.kind,
+        "status": u.status and u.status.replace("_", "-"),
+        "paths": u.locations and [loc.path for loc in u.locations],
+    }
+    return ToolCallEvent(
+        type="tool-call",
+        session_id=session_id,
+        tool_call_id=u.tool_call_id,
+        **{k: v for k, v in fields.items() if v is not None},
+    )
 
 
 def _blocks(replay: list[Message], prompt: list[Message]) -> list[TextContentBlock]:

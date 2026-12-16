@@ -98,7 +98,7 @@ export interface AnswerPart {
   text: string;
 }
 /**
- * A pending action to approve or deny. decision is absent until resolved.
+ * An action a session asks me to approve or deny. The request has no decision; the reply carries it.
  *
  * This interface was referenced by `Message`'s JSON-Schema
  * via the `definition` "ApprovalPart".
@@ -107,6 +107,10 @@ export interface ApprovalPart {
   type: "approval";
   approval_id: string;
   action: string;
+  /**
+   * The tool call this approval is for, as in its tool-call stream events.
+   */
+  tool_call_id?: string;
   decision?: "approved" | "denied";
 }
 /**

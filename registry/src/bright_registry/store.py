@@ -51,6 +51,17 @@ CREATE TABLE IF NOT EXISTS questions (
   answered_at TEXT
 );
 CREATE INDEX IF NOT EXISTS questions_target ON questions(target_id) WHERE answer IS NULL;
+
+CREATE TABLE IF NOT EXISTS devices (
+  name TEXT PRIMARY KEY,
+  hash TEXT NOT NULL UNIQUE,
+  created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS reads (
+  session_id TEXT PRIMARY KEY REFERENCES sessions(id),
+  seq INTEGER NOT NULL
+);
 """
 
 SESSION_COLUMNS = (
@@ -246,3 +257,53 @@ class Store:
             "UPDATE questions SET answer = ?, answered_at = ? WHERE id = ?",
             (answer, now().isoformat(), question_id),
         )
+
+    def roots(self) -> list[Session]:
+        rows = self.db.execute(
+            f"SELECT {SESSION_COLUMNS} FROM sessions WHERE parent_id IS NULL ORDER BY created_at"
+        )
+        return [_session(r) for r in rows]
+
+    def last_seq(self, session_ids: list[str]) -> int | None:
+        marks = ",".join("?" * len(session_ids))
+        return self.db.execute(
+            f"SELECT max(seq) FROM events WHERE session_id IN ({marks})", session_ids
+        ).fetchone()[0]
+
+    def last_seq_not_from_me(self, session_id: str) -> int | None:
+        return self.db.execute(
+            "SELECT max(seq) FROM events WHERE session_id = ? AND ("
+            "message ->> '$.role' != 'user' OR message ->> '$.sender_id' IS NOT NULL)",
+            (session_id,),
+        ).fetchone()[0]
+
+    def read_seq(self, session_id: str) -> int:
+        row = self.db.execute(
+            "SELECT seq FROM reads WHERE session_id = ?", (session_id,)
+        ).fetchone()
+        return row[0] if row else 0
+
+    def mark_read(self, session_id: str, seq: int) -> None:
+        self.db.execute(
+            "INSERT INTO reads (session_id, seq) VALUES (?, ?) "
+            "ON CONFLICT (session_id) DO UPDATE SET seq = max(seq, excluded.seq)",
+            (session_id, seq),
+        )
+
+    def add_device(self, name: str, token: str) -> None:
+        self.db.execute(
+            "INSERT INTO devices (name, hash, created_at) VALUES (?, ?, ?)",
+            (name, _hash(token), now().isoformat()),
+        )
+
+    def remove_device(self, name: str) -> bool:
+        return self.db.execute("DELETE FROM devices WHERE name = ?", (name,)).rowcount > 0
+
+    def devices(self) -> list[str]:
+        return [r[0] for r in self.db.execute("SELECT name FROM devices ORDER BY name")]
+
+    def token_device(self, token: str) -> str | None:
+        row = self.db.execute(
+            "SELECT name FROM devices WHERE hash = ?", (_hash(token),)
+        ).fetchone()
+        return row and row[0]

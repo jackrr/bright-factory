@@ -1,0 +1,207 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/jackrr/bright-factory/protocol/chat.schema.json",
+  "title": "Chat",
+  "description": "Bodies of the chat API (/api/v1), the registry's client protocol. See protocol/README.md.",
+  "$defs": {
+    "Conversation": {
+      "title": "Conversation",
+      "description": "A session and the tree under it. In the inbox, session is a top-level session.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["session", "tree", "last_seq", "read_seq", "unread"],
+      "properties": {
+        "session": { "$ref": "session.schema.json" },
+        "tree": {
+          "description": "The session's descendants, oldest first.",
+          "type": "array",
+          "items": { "$ref": "session.schema.json" }
+        },
+        "last_seq": {
+          "type": ["integer", "null"],
+          "description": "Seq of the newest message anywhere in the tree."
+        },
+        "read_seq": {
+          "type": "integer",
+          "description": "Seq up to which the session's transcript has been marked read."
+        },
+        "unread": {
+          "type": "boolean",
+          "description": "The session's transcript has a message not sent by me after read_seq."
+        }
+      }
+    },
+    "Inbox": {
+      "title": "Inbox",
+      "description": "Top-level conversations: needs-me first, then working, failed, idle and done; newest activity first within each.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["conversations"],
+      "properties": {
+        "conversations": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/Conversation" }
+        }
+      }
+    },
+    "StartRequest": {
+      "title": "StartRequest",
+      "description": "Starts a top-level session, optionally with a first message.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "harness": { "type": "string", "default": "assistant" },
+        "model": { "type": "string" },
+        "sandbox": { "type": "string" },
+        "parts": {
+          "type": "array",
+          "items": { "$ref": "message.schema.json#/$defs/Part" }
+        }
+      }
+    },
+    "SendRequest": {
+      "title": "SendRequest",
+      "description": "A message to a session. With question_id it answers that question, which the session asked; the answer is the text of its text parts.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["parts"],
+      "properties": {
+        "parts": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "$ref": "message.schema.json#/$defs/Part" }
+        },
+        "question_id": { "type": "string" }
+      }
+    },
+    "SendResponse": {
+      "title": "SendResponse",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["message", "queued"],
+      "properties": {
+        "message": { "$ref": "message.schema.json" },
+        "queued": {
+          "type": "boolean",
+          "description": "The session was mid-turn, so the message waits for the next turn. It enters the transcript (and the stream) when that turn starts."
+        }
+      }
+    },
+    "ReadRequest": {
+      "title": "ReadRequest",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["seq"],
+      "properties": {
+        "seq": { "type": "integer" }
+      }
+    },
+    "DecideRequest": {
+      "title": "DecideRequest",
+      "description": "Approves or denies a pending approval.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["decision"],
+      "properties": {
+        "decision": { "type": "string", "enum": ["approved", "denied"] }
+      }
+    },
+    "Transcript": {
+      "title": "Transcript",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["events"],
+      "properties": {
+        "events": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/MessageEvent" }
+        }
+      }
+    },
+    "StreamEvent": {
+      "title": "StreamEvent",
+      "description": "One server-sent event. The SSE event name is the type; message events carry their seq as the SSE id.",
+      "oneOf": [
+        { "$ref": "#/$defs/MessageEvent" },
+        { "$ref": "#/$defs/SessionEvent" },
+        { "$ref": "#/$defs/TextDeltaEvent" },
+        { "$ref": "#/$defs/ToolCallEvent" },
+        { "$ref": "#/$defs/ReadEvent" }
+      ],
+      "discriminator": { "propertyName": "type" }
+    },
+    "MessageEvent": {
+      "title": "MessageEvent",
+      "description": "A message entered a transcript. seq is global and increasing.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "seq", "message"],
+      "properties": {
+        "type": { "const": "message" },
+        "seq": { "type": "integer" },
+        "message": { "$ref": "message.schema.json" }
+      }
+    },
+    "SessionEvent": {
+      "title": "SessionEvent",
+      "description": "A session was created or changed status.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "session"],
+      "properties": {
+        "type": { "const": "session" },
+        "session": { "$ref": "session.schema.json" }
+      }
+    },
+    "TextDeltaEvent": {
+      "title": "TextDeltaEvent",
+      "description": "Agent text as it streams. Not stored and never replayed: the finished message follows as a message event.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "session_id", "text"],
+      "properties": {
+        "type": { "const": "text-delta" },
+        "session_id": { "type": "string" },
+        "text": { "type": "string" }
+      }
+    },
+    "ToolCallEvent": {
+      "title": "ToolCallEvent",
+      "description": "An agent's tool call started or progressed. The first event for a tool_call_id starts it; later ones carry only the fields that changed. Not stored and never replayed.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "session_id", "tool_call_id"],
+      "properties": {
+        "type": { "const": "tool-call" },
+        "session_id": { "type": "string" },
+        "tool_call_id": { "type": "string" },
+        "title": { "type": "string" },
+        "kind": {
+          "type": "string",
+          "description": "What the tool does, e.g. read, edit, execute or fetch."
+        },
+        "status": {
+          "type": "string",
+          "enum": ["pending", "in-progress", "completed", "failed"]
+        },
+        "paths": {
+          "description": "Files the tool call touches.",
+          "type": "array",
+          "items": { "type": "string" }
+        }
+      }
+    },
+    "ReadEvent": {
+      "title": "ReadEvent",
+      "description": "A session's transcript was marked read up to seq, on some device.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "session_id", "seq"],
+      "properties": {
+        "type": { "const": "read" },
+        "session_id": { "type": "string" },
+        "seq": { "type": "integer" }
+      }
+    }
+  }
+}

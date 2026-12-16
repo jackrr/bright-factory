@@ -118,7 +118,7 @@
     },
     "ApprovalPart": {
       "title": "ApprovalPart",
-      "description": "A pending action to approve or deny. decision is absent until resolved.",
+      "description": "An action a session asks me to approve or deny. The request has no decision; the reply carries it.",
       "type": "object",
       "additionalProperties": false,
       "required": ["type", "approval_id", "action"],
@@ -126,6 +126,10 @@
         "type": { "const": "approval" },
         "approval_id": { "type": "string" },
         "action": { "type": "string" },
+        "tool_call_id": {
+          "type": "string",
+          "description": "The tool call this approval is for, as in its tool-call stream events."
+        },
         "decision": {
           "type": "string",
           "enum": ["approved", "denied"]
