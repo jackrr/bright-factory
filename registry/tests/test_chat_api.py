@@ -10,39 +10,13 @@ from bright_protocol import (
     TextDeltaEvent,
     ToolCallEvent,
 )
-from fastapi.testclient import TestClient
-from test_registry import FakeHarness, text
+from conftest import idle
+from test_registry import text
 
 from bright_registry.chat_api import session_events
-from bright_registry.main import create_app, main
-from bright_registry.registry import ME, Registry
+from bright_registry.main import main
+from bright_registry.registry import ME
 from bright_registry.store import Store
-
-TOKEN = "device-token"
-
-
-@pytest.fixture
-def harness():
-    return FakeHarness()
-
-
-@pytest.fixture
-def registry(harness):
-    store = Store()
-    store.add_device("laptop", TOKEN)
-    return Registry(store, {"assistant": harness, "fake": harness})
-
-
-@pytest.fixture
-def client(registry):
-    with TestClient(
-        create_app(registry), headers={"Authorization": f"Bearer {TOKEN}"}
-    ) as c:
-        yield c
-
-
-def idle(client, registry):
-    client.portal.call(registry.idle)
 
 
 def on_loop(client, fn, *args, **kwargs):
@@ -306,11 +280,6 @@ async def test_mark_read_reaches_every_device(registry):
         assert await anext(events) == ReadEvent(type="read", session_id=s.id, seq=seq)
         assert await anext(everything) == ReadEvent(type="read", session_id=s.id, seq=seq)
     await events.aclose()
-
-
-@pytest.fixture
-def anyio_backend():
-    return "asyncio"
 
 
 def test_device_cli(tmp_path, monkeypatch, capsys):

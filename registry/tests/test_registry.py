@@ -4,15 +4,10 @@ import pytest
 from bright_protocol import Message, TextPart
 
 from bright_registry.harness import Turn, message_text
-from bright_registry.registry import ME, Forbidden, Registry
+from bright_registry.registry import ME, Forbidden, Registry, RegistryError
 from bright_registry.store import Store, now
 
 pytestmark = pytest.mark.anyio
-
-
-@pytest.fixture
-def anyio_backend():
-    return "asyncio"
 
 
 class FakeHarness:
@@ -46,18 +41,12 @@ def text(s: str) -> TextPart:
     return TextPart(type="text", text=s)
 
 
-@pytest.fixture
-def harness():
-    return FakeHarness()
-
-
-@pytest.fixture
-def registry(harness):
-    return Registry(Store(), {"fake": harness})
-
-
 def status(registry, session_id):
     return registry.session(session_id).status.root
+
+
+def statuses(registry, *ids):
+    return [status(registry, i) for i in ids]
 
 
 async def test_session_tree_parent_comes_from_caller(registry):
@@ -185,20 +174,79 @@ async def test_top_level_question_needs_me(registry, harness):
     assert harness.prompts(top.id) == [[f"Answer to your question {qid}: yes"]]
 
 
-async def test_question_escalates_past_closed_parent(registry, harness):
+async def test_child_waits_while_any_question_is_open(registry, harness):
+    parent = registry.create_session(ME, harness="fake")
+    child = registry.create_session(parent.id, harness="fake")
+    first = registry.ask_parent(child.id, "one?")
+    second = registry.ask_parent(child.id, "two?")
+    await registry.idle()
+
+    registry.answer(parent.id, first, "1")
+    await registry.idle()
+    assert status(registry, child.id) == "waiting-on-parent"
+
+    registry.answer(parent.id, second, "2")
+    await registry.idle()
+    assert status(registry, child.id) == "idle"
+
+
+async def test_mail_after_asking_keeps_child_waiting(registry, harness):
+    parent = registry.create_session(ME, harness="fake")
+    child = registry.create_session(parent.id, harness="fake")
+
+    async def ask_then_get_mail(turn):
+        if len(harness.prompts(child.id)) == 1:
+            registry.ask_parent(child.id, "?")
+            registry.send(ME, child.id, [text("meanwhile")])
+
+    harness.behavior[child.id] = ask_then_get_mail
+    registry.send(parent.id, child.id, [text("go")])
+    await registry.idle()
+
+    assert harness.prompts(child.id) == [["go"], ["meanwhile"]]
+    assert status(registry, child.id) == "waiting-on-parent"
+
+
+async def test_decision_keeps_child_waiting_on_its_question(registry, harness):
+    parent = registry.create_session(ME, harness="fake")
+    child = registry.create_session(parent.id, harness="fake")
+    gate = asyncio.Event()
+
+    async def ask_then_approve(turn):
+        registry.ask_parent(child.id, "?")
+        await turn.request_approval("rm", None)
+        await gate.wait()
+
+    harness.behavior[child.id] = ask_then_approve
+    registry.send(parent.id, child.id, [text("go")])
+    while status(registry, child.id) != "needs-me":
+        await asyncio.sleep(0)
+
+    approval = registry.transcript(child.id)[-1].message.parts[0].root
+    registry.decide(child.id, approval.approval_id, "approved")
+    assert status(registry, child.id) == "waiting-on-parent"
+    gate.set()
+    await registry.idle()
+    assert status(registry, child.id) == "waiting-on-parent"
+
+
+async def test_question_goes_to_me_when_parent_is_closed(registry, harness):
     top = registry.create_session(ME, harness="fake")
     mid = registry.create_session(top.id, harness="fake")
     leaf = registry.create_session(mid.id, harness="fake")
     registry.close(top.id, mid.id)
 
-    registry.ask_parent(leaf.id, "help")
+    qid = registry.ask_parent(leaf.id, "help")
     await registry.idle()
 
-    assert len(harness.prompts(top.id)) == 1
+    assert status(registry, leaf.id) == "needs-me"
+    assert harness.prompts(top.id) == []
     assert harness.prompts(mid.id) == []
+    with pytest.raises(Forbidden):
+        registry.answer(top.id, qid, "!")
 
 
-async def test_open_question_moves_up_when_parent_closes(registry, harness):
+async def test_open_question_goes_to_me_when_parent_closes(registry, harness):
     top = registry.create_session(ME, harness="fake")
     mid = registry.create_session(top.id, harness="fake")
     leaf = registry.create_session(mid.id, harness="fake")
@@ -213,21 +261,13 @@ async def test_open_question_moves_up_when_parent_closes(registry, harness):
     registry.close(ME, mid.id, "failed")
     await registry.idle()
 
-    top_prompts = [p for turn in harness.prompts(top.id) for p in turn]
-    assert f"Session {mid.id} is now failed." in top_prompts
-    assert f"Question {qid} from child session {leaf.id}: help" in top_prompts
-    with pytest.raises(Forbidden):
-        registry.answer(mid.id, qid, "late")
-    registry.answer(top.id, qid, "here")
-
-
-async def test_question_reaches_me_when_every_ancestor_is_closed(registry):
-    top = registry.create_session(ME, harness="fake")
-    child = registry.create_session(top.id, harness="fake")
-    registry.close(ME, top.id)
-
-    registry.ask_parent(child.id, "anyone?")
-    assert status(registry, child.id) == "needs-me"
+    assert harness.prompts(top.id) == [[f"Session {mid.id} is now failed."]]
+    assert status(registry, leaf.id) == "needs-me"
+    for caller in (mid.id, top.id):
+        with pytest.raises(Forbidden):
+            registry.answer(caller, qid, "late")
+    registry.answer(ME, qid, "here")
+    await registry.idle()
 
 
 async def test_tokens_reach_only_parent_and_children(registry):
@@ -247,6 +287,61 @@ async def test_tokens_reach_only_parent_and_children(registry):
         with pytest.raises(Forbidden):
             registry.send(caller, target, [text("x")])
     await registry.idle()
+
+
+async def test_send_to_child_takes_only_own_children(registry):
+    top = registry.create_session(ME, harness="fake")
+    child = registry.create_session(top.id, harness="fake")
+
+    registry.send_to_child(top.id, child.id, [text("down")])
+    with pytest.raises(Forbidden):
+        registry.send_to_child(child.id, top.id, [text("up")])
+    await registry.idle()
+
+
+async def test_closing_revokes_tokens_and_stops_the_session_acting(registry):
+    top = registry.create_session(ME, harness="fake")
+    token = registry.issue_token(top.id)
+    registry.close(ME, top.id)
+
+    with pytest.raises(Forbidden):
+        registry.authenticate(token)
+    with pytest.raises(Forbidden):
+        registry.ask_parent(top.id, "?")
+    with pytest.raises(Forbidden):
+        registry.create_session(top.id, harness="fake")
+    assert status(registry, top.id) == "done"
+    await registry.idle()
+
+
+async def test_only_me_reaches_a_closed_session(registry, harness):
+    top = registry.create_session(ME, harness="fake")
+    child = registry.create_session(top.id, harness="fake")
+    qid = registry.ask_parent(child.id, "?")
+    await registry.idle()
+    registry.close(top.id, child.id)
+
+    with pytest.raises(RegistryError, match="closed"):
+        registry.send(top.id, child.id, [text("more")])
+    with pytest.raises(RegistryError, match="closed"):
+        registry.answer(top.id, qid, "!")
+    registry.close(ME, top.id)
+    with pytest.raises(RegistryError, match="closed"):
+        registry.send(child.id, top.id, [text("up")])
+    await registry.idle()
+    assert statuses(registry, top.id, child.id) == ["done", "done"]
+    assert harness.prompts(child.id) == []
+
+
+async def test_closed_parent_is_not_reopened_by_a_child_closing(registry, harness):
+    top = registry.create_session(ME, harness="fake")
+    child = registry.create_session(top.id, harness="fake")
+    registry.close(ME, top.id)
+    registry.close(ME, child.id, "failed")
+    await registry.idle()
+
+    assert status(registry, top.id) == "done"
+    assert harness.prompts(top.id) == []
 
 
 async def test_only_target_or_me_can_answer(registry):

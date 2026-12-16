@@ -1,0 +1,126 @@
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
+
+from bright_protocol import Answered, Asked, Sent, Session, TextPart
+from mcp.server.mcpserver import Context, MCPServer
+from mcp.server.mcpserver.exceptions import ToolError
+from mcp.server.streamable_http_manager import StreamableHTTPASGIApp
+from mcp.server.transport_security import TransportSecuritySettings
+from starlette.datastructures import Headers
+from starlette.responses import JSONResponse
+from starlette.types import ASGIApp, Receive, Scope, Send
+
+from bright_registry.registry import Forbidden, Registry, RegistryError
+
+PATH = "/mcp"
+
+END_TURN = "end your turn: the answer arrives as your next message."
+
+INSTRUCTIONS = (
+    "Orchestrate other agents. Spawn child sessions for work you want done, message them, "
+    "and answer their questions. When you need your parent to decide something, call "
+    f"ask_parent and {END_TURN} Children's questions and status changes arrive as messages too."
+)
+
+
+def create(registry: Callable[[], Registry]) -> tuple[MCPServer, ASGIApp]:
+    """The sessions MCP server and its ASGI endpoint. Every call is made as the session
+    whose token it carries; run the server's session manager for the endpoint to work."""
+    server = MCPServer("sessions", instructions=INSTRUCTIONS)
+
+    @server.tool()
+    async def spawn_session(
+        task: str, ctx: Context, harness: str | None = None, app: str | None = None
+    ) -> Session:
+        """Start a child session working on task. harness picks the agent (defaults to
+        your own); app names the sandbox to run it in."""
+        with _tool_errors():
+            caller = _caller(ctx)
+            reg = registry()
+            return reg.create_session(
+                caller,
+                harness=harness or reg.session(caller).harness,
+                sandbox=app,
+                task=[TextPart(type="text", text=task)],
+            )
+
+    @server.tool()
+    async def send_to_session(child_id: str, message: str, ctx: Context) -> Sent:
+        """Message one of your own children."""
+        with _tool_errors():
+            reg = registry()
+            queued = reg.busy(child_id)
+            m = reg.send_to_child(_caller(ctx), child_id, [TextPart(type="text", text=message)])
+            return Sent(message_id=m.id, queued=queued)
+
+    @server.tool()
+    async def list_children(ctx: Context) -> list[Session]:
+        """Your children and their status: working, idle, waiting-on-parent, needs-me,
+        done or failed."""
+        with _tool_errors():
+            return registry().children(_caller(ctx))
+
+    @server.tool(description=f"Ask your parent a question. Returns right away; {END_TURN}")
+    async def ask_parent(question: str, ctx: Context) -> Asked:
+        with _tool_errors():
+            return Asked(
+                question_id=registry().ask_parent(_caller(ctx), question),
+                instructions=f"Question delivered. Now {END_TURN}",
+            )
+
+    @server.tool()
+    async def answer_child(question_id: str, answer: str, ctx: Context) -> Answered:
+        """Answer a question one of your children asked. The answer arrives as the
+        child's next message."""
+        with _tool_errors():
+            return Answered(message_id=registry().answer(_caller(ctx), question_id, answer).id)
+
+    server.streamable_http_app(
+        streamable_http_path=PATH,
+        stateless_http=True,
+        json_response=True,
+        # Agents reach the registry from sandboxes under other host names; the token is the guard.
+        transport_security=TransportSecuritySettings(enable_dns_rebinding_protection=False),
+    )
+    return server, _Authenticated(StreamableHTTPASGIApp(server.session_manager), registry)
+
+
+class _Authenticated:
+    """Rejects requests without a live session token before they reach MCP, and passes
+    the token's session on to the tools in the request state."""
+
+    def __init__(self, app: ASGIApp, registry: Callable[[], Registry]):
+        self.app = app
+        self.registry = registry
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        token = _bearer(Headers(scope=scope))
+        try:
+            session_id = self.registry().authenticate(token or "")
+        except Forbidden:
+            response = JSONResponse(
+                {"detail": "unknown session token"},
+                status_code=401,
+                headers={"WWW-Authenticate": "Bearer"},
+            )
+            await response(scope, receive, send)
+            return
+        scope.setdefault("state", {})["session_id"] = session_id
+        await self.app(scope, receive, send)
+
+
+def _caller(ctx: Context) -> str:
+    return ctx.request_context.request.state.session_id
+
+
+def _bearer(headers: Headers) -> str | None:
+    scheme, _, token = headers.get("authorization", "").partition(" ")
+    return token if scheme.lower() == "bearer" and token else None
+
+
+@contextmanager
+def _tool_errors() -> Iterator[None]:
+    try:
+        yield
+    except RegistryError as e:
+        raise ToolError(f"{type(e).__name__}: {e}") from e

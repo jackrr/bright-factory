@@ -28,11 +28,14 @@ from bright_protocol.message_schema import (
     TextPart,
 )
 from bright_protocol.session_schema import Origin, Session, SessionStatus
+from bright_protocol.sessions_schema import Answered, Asked, Sent
 
 __all__ = [
     "AnswerPart",
+    "Answered",
     "ApprovalPart",
     "ArtifactPart",
+    "Asked",
     "Conversation",
     "DecideRequest",
     "FilePart",
@@ -48,6 +51,7 @@ __all__ = [
     "Role",
     "SendRequest",
     "SendResponse",
+    "Sent",
     "Session",
     "SessionEvent",
     "SessionStatus",

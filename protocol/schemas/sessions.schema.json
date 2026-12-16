@@ -1,0 +1,46 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/jackrr/bright-factory/protocol/sessions.schema.json",
+  "title": "Sessions",
+  "description": "Results of the sessions MCP server's tools, which agents use to orchestrate other agents. See protocol/README.md.",
+  "$defs": {
+    "Sent": {
+      "title": "Sent",
+      "description": "Result of send_to_session.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["message_id", "queued"],
+      "properties": {
+        "message_id": { "type": "string" },
+        "queued": {
+          "type": "boolean",
+          "description": "The child was mid-turn, so the message waits for its next turn."
+        }
+      }
+    },
+    "Asked": {
+      "title": "Asked",
+      "description": "Result of ask_parent.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["question_id", "instructions"],
+      "properties": {
+        "question_id": { "type": "string" },
+        "instructions": {
+          "type": "string",
+          "description": "What the asking agent should do next."
+        }
+      }
+    },
+    "Answered": {
+      "title": "Answered",
+      "description": "Result of answer_child.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["message_id"],
+      "properties": {
+        "message_id": { "type": "string" }
+      }
+    }
+  }
+}

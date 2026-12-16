@@ -51,6 +51,7 @@ CREATE TABLE IF NOT EXISTS questions (
   answered_at TEXT
 );
 CREATE INDEX IF NOT EXISTS questions_target ON questions(target_id) WHERE answer IS NULL;
+CREATE INDEX IF NOT EXISTS questions_asker ON questions(asker_id) WHERE answer IS NULL;
 
 CREATE TABLE IF NOT EXISTS devices (
   name TEXT PRIMARY KEY,
@@ -180,6 +181,9 @@ class Store:
         ).fetchone()
         return row and row[0]
 
+    def revoke_tokens(self, session_id: str) -> None:
+        self.db.execute("DELETE FROM tokens WHERE session_id = ?", (session_id,))
+
     def append_event(self, message: Message) -> int:
         return self.db.execute(
             "INSERT INTO events (session_id, message) VALUES (?, ?)",
@@ -244,6 +248,14 @@ class Store:
             "SELECT id, asker_id, target_id, text, answer FROM questions "
             "WHERE target_id = ? AND answer IS NULL ORDER BY created_at",
             (target_id,),
+        )
+        return [Question(*r) for r in rows]
+
+    def open_questions_from(self, asker_id: str) -> list[Question]:
+        rows = self.db.execute(
+            "SELECT id, asker_id, target_id, text, answer FROM questions "
+            "WHERE asker_id = ? AND answer IS NULL ORDER BY created_at",
+            (asker_id,),
         )
         return [Question(*r) for r in rows]
 

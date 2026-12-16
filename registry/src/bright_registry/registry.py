@@ -120,7 +120,7 @@ class Registry:
         if harness not in self.harnesses:
             raise RegistryError(f"unknown harness {harness!r}")
         if caller is not ME:
-            self.session(caller)
+            self._open_caller(caller)
             if parent_id not in (None, caller):
                 raise Forbidden("a session can only create its own children")
             parent_id, origin = caller, "agent"
@@ -149,18 +149,28 @@ class Registry:
 
     def send(self, caller: str | None, to_id: str, parts: list[Part]) -> Message:
         self._check_reach(caller, to_id)
+        self._check_open(caller, to_id)
         return self._deliver(to_id, parts, sender_id=caller)
 
+    def send_to_child(self, caller: str, child_id: str, parts: list[Part]) -> Message:
+        if self.session(child_id).parent_id != caller:
+            raise Forbidden(f"session {child_id} is not your child")
+        return self.send(caller, child_id, parts)
+
     def ask_parent(self, caller: str, text: str) -> str:
-        asker = self.session(caller)
-        target = self._live_ancestor(asker.parent_id)
+        asker = self._open_caller(caller)
+        target = asker.parent_id
+        if target is not ME and self.session(target).status.root in CLOSED:
+            target = ME
         question = Question(str(uuid.uuid4()), caller, target, text, None)
         self.store.insert_question(question)
         part = QuestionPart(
             type="question", question_id=question.id, session_id=caller, text=text
         )
         self._append(caller, "agent", [part], sender_id=caller)
-        self._route_question(question, part)
+        if target is not ME:
+            self._deliver(target, [part], sender_id=caller)
+        self._settle(caller)
         return question.id
 
     def question(self, question_id: str) -> Question:
@@ -175,6 +185,7 @@ class Registry:
             raise Forbidden("question was not asked of the caller")
         if q.answer is not None:
             raise RegistryError("question already answered")
+        self._check_open(caller, q.asker_id)
         self.store.answer_question(question_id, text)
         return self._deliver(
             q.asker_id,
@@ -198,7 +209,7 @@ class Registry:
         self._approvals[approval_id] = _Approval(session_id, part, decision)
         try:
             self._append(session_id, "agent", [part], sender_id=session_id)
-            self._set_status(session_id, "needs-me")
+            self._settle(session_id)
             return await decision
         finally:
             del self._approvals[approval_id]
@@ -216,11 +227,7 @@ class Registry:
             [a.part.model_copy(update={"decision": decision})],
             sender_id=ME,
         )
-        if not any(
-            p.session_id == session_id and not p.decision.done()
-            for p in self._approvals.values()
-        ):
-            self._set_status(session_id, "working")
+        self._settle(session_id)
         return m
 
     def mark_read(self, session_id: str, seq: int) -> None:
@@ -265,13 +272,13 @@ class Registry:
                     self._set_status(session_id, "failed")
                     return
                 self.store.ack_mailbox(ids)
-                if self.session(session_id).status.root == "working":
-                    self._set_status(session_id, "idle")
         finally:
             del self._turns[session_id]
             s = self.session(session_id)
             if s.status.root in CLOSED:
                 self._release(s)
+            else:
+                self._settle(session_id)
 
     async def _turn(self, session_id: str, prompt: list[Message]) -> None:
         session = self.session(session_id)
@@ -310,20 +317,35 @@ class Registry:
         if target.parent_id != caller and self.session(caller).parent_id != target_id:
             raise Forbidden("a session can only reach its parent and its own children")
 
-    def _live_ancestor(self, session_id: str | None) -> str | None:
-        while session_id is not ME:
-            s = self.session(session_id)
-            if s.status.root not in CLOSED:
-                return session_id
-            session_id = s.parent_id
-        return ME
+    def _check_open(self, caller: str | None, target_id: str) -> None:
+        """Only me can reopen a closed session by messaging it."""
+        target = self.session(target_id)
+        if caller is not ME and target.status.root in CLOSED:
+            raise RegistryError(f"session {target_id} is closed ({target.status.root})")
 
-    def _route_question(self, q: Question, part: QuestionPart) -> None:
-        if q.target_id is ME:
-            self._set_status(q.asker_id, "needs-me")
+    def _open_caller(self, caller: str) -> Session:
+        s = self.session(caller)
+        if s.status.root in CLOSED:
+            raise Forbidden(f"session {caller} is closed")
+        return s
+
+    def _settle(self, session_id: str) -> None:
+        """Sets an open session's status from what it is waiting on."""
+        if self.session(session_id).status.root in CLOSED:
+            return
+        asked = self.store.open_questions_from(session_id)
+        if any(
+            a.session_id == session_id and not a.decision.done()
+            for a in self._approvals.values()
+        ) or any(q.target_id is ME for q in asked):
+            status = "needs-me"
+        elif asked:
+            status = "waiting-on-parent"
+        elif session_id in self._turns:
+            status = "working"
         else:
-            self._set_status(q.asker_id, "waiting-on-parent")
-            self._deliver(q.target_id, [part], sender_id=q.asker_id)
+            status = "idle"
+        self._set_status(session_id, status)
 
     def _set_status(
         self, session_id: str, status: str, notify_parent: bool = True
@@ -337,16 +359,15 @@ class Registry:
             self._on_closed(s, notify_parent)
 
     def _on_closed(self, s: Session, notify_parent: bool) -> None:
+        self.store.revoke_tokens(s.id)
         for q in self.store.open_questions_for(s.id):
-            q = Question(q.id, q.asker_id, self._live_ancestor(s.parent_id), q.text, None)
-            self.store.retarget_question(q.id, q.target_id)
-            self._route_question(
-                q,
-                QuestionPart(
-                    type="question", question_id=q.id, session_id=q.asker_id, text=q.text
-                ),
-            )
-        if notify_parent and s.parent_id is not ME:
+            self.store.retarget_question(q.id, ME)
+            self._settle(q.asker_id)
+        if (
+            notify_parent
+            and s.parent_id is not ME
+            and self.session(s.parent_id).status.root not in CLOSED
+        ):
             self._deliver(
                 s.parent_id,
                 [StatusPart(type="status", session_id=s.id, status=s.status.root)],

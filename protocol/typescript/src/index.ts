@@ -16,3 +16,4 @@ export type {
   ToolCallEvent,
   Transcript,
 } from "./chat.ts";
+export type { Answered, Asked, Sent } from "./sessions.ts";

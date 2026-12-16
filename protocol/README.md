@@ -7,6 +7,7 @@ The contract between the registry and everything that talks to it. JSON Schema i
 | `message.schema.json` | `Message` and its structured parts. |
 | `session.schema.json` | `Session`: one node of a session tree. |
 | `chat.schema.json` | Request, response and stream bodies of the chat API. |
+| `sessions.schema.json` | Results of the sessions MCP server's tools. |
 
 ## Chat API, v1
 
@@ -41,7 +42,7 @@ Errors are `{"detail": "..."}` with 400 (bad request, e.g. unknown harness), 401
 - **Inbox.** Lists the top-level sessions (`parent_id` null), each with its tree. Order: a tree with a `needs-me` session, then one with a working session, then by the top-level session's status (`failed`, `idle`, `done`). Within each group, the newest activity comes first. `unread` is true when the top-level transcript has a message I didn't send after `read_seq`.
 - **Start.** Creates a top-level session. `harness` defaults to `assistant`. `parts`, when given, are its first message.
 - **Send.** Works on any session in any tree, which is how a client attaches to a child and steps in. To answer a question, send to the session that asked and set `question_id`. The answer is the text of the text parts. `queued` is true when the session was mid-turn. The message then waits for the next turn, and enters the transcript (and the stream) only when that turn starts.
-- **Approve.** When an agent asks permission for an action, its session posts an `approval` part with no `decision` and goes to `needs-me`. Approvals always come to me, even from a child session, never to its parent. `tool_call_id` names the tool call it's for, so a live client can show it on that call; a client that missed the call's `tool-call` events shows `action` instead. Deciding posts the same part with `decision` set, sent by me, and the session goes back to `working`. A pending approval lasts only as long as the agent's turn, so after a restart deciding it returns 404.
+- **Approve.** When an agent asks permission for an action, its session posts an `approval` part with no `decision` and goes to `needs-me`. Approvals always come to me, even from a child session, never to its parent. `tool_call_id` names the tool call it's for, so a live client can show it on that call; a client that missed the call's `tool-call` events shows `action` instead. Deciding posts the same part with `decision` set, sent by me, and the session goes back to `working`, or to whatever else it is waiting on. A pending approval lasts only as long as the agent's turn, so after a restart deciding it returns 404.
 - **Read.** Moves the session's read cursor forward to `seq`. It never moves back. Every connected device gets a `read` event.
 
 ### Streaming
@@ -59,3 +60,20 @@ The SSE event name is the body's `type`. `seq` is global across sessions and inc
 ### Serialization
 
 An optional field that has no value is left out. A field that is required but nullable, such as `Session.parent_id`, is sent as `null`.
+
+## Sessions MCP server
+
+Agents orchestrate other agents through the registry's MCP server at `/mcp` (streamable HTTP, stateless). The registry hands it to every session it starts, as the `sessions` MCP server, with a bearer token scoped to that session. Point agents at it with `sessions_mcp_url` in the registry config.
+
+| Tool | Arguments | Returns |
+| --- | --- | --- |
+| `spawn_session` | `task`, optional `harness`, `app` | The child's `Session`. |
+| `send_to_session` | `child_id`, `message` | `Sent` |
+| `list_children` | | `Session[]` |
+| `ask_parent` | `question` | `Asked` |
+| `answer_child` | `question_id`, `answer` | `Answered` |
+
+- **Reach.** A token reaches only its own session's parent and children. `send_to_session` takes only the caller's own children. A request without a live session token gets 401: a session's tokens are revoked when it is done or failed, and it gets a new one if I reopen it. A session can't message or answer a closed session; only I can reopen one. A refused call returns a tool error.
+- **Spawn.** The caller becomes the parent, with `origin` `agent`. `harness` defaults to the caller's. `app` is recorded as the session's `sandbox`; launching it is the sandbox registry's job.
+- **Questions.** `ask_parent` returns right away, and the agent should end its turn. The asker goes to `waiting-on-parent`, and the question arrives as the parent's next message, a `question` part. From a top-level session it comes to me, and the session goes to `needs-me`. Questions are matched by id, so several can be open at once, and the asker keeps waiting between turns until all are answered. `answer_child` answers one of them; the answer arrives as the child's next message, an `answer` part. If the parent is closed, or closes before answering, the question comes to me instead, and the asker goes to `needs-me`.
+- **Status.** When a child is closed by someone other than its parent, the parent gets a `status` part, unless the parent is closed too.

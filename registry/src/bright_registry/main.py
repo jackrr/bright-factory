@@ -8,7 +8,7 @@ from contextlib import asynccontextmanager
 import uvicorn
 from fastapi import FastAPI
 
-from bright_registry import chat_api, config
+from bright_registry import chat_api, config, sessions_mcp
 from bright_registry.registry import Registry
 from bright_registry.store import Store
 
@@ -27,7 +27,8 @@ def create_app(registry: Registry | None = None) -> FastAPI:
         app.state.registry = reg
         reg.resume()
         try:
-            yield
+            async with mcp.session_manager.run():
+                yield
         finally:
             await reg.shutdown()
             if store:
@@ -42,6 +43,8 @@ def create_app(registry: Registry | None = None) -> FastAPI:
     )
     app.get("/healthz")(healthz)
     chat_api.mount(app)
+    mcp, endpoint = sessions_mcp.create(lambda: app.state.registry)
+    app.router.add_route(sessions_mcp.PATH, endpoint, methods=["GET", "POST", "DELETE"])
     return app
 
 
