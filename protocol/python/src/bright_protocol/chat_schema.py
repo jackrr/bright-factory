@@ -30,6 +30,19 @@ class Attention(RootModel[Literal['needs-me', 'working', 'failed', 'done']]):
     ]
 
 
+class Harnesses(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    harnesses: list[str]
+    default: Annotated[
+        str | None,
+        Field(
+            description='The harness a session starts on when StartRequest names none. Null when no harness is configured.'
+        ),
+    ]
+
+
 class ReadRequest(BaseModel):
     model_config = ConfigDict(
         extra='forbid',
@@ -118,7 +131,9 @@ class StartRequest(BaseModel):
     model_config = ConfigDict(
         extra='forbid',
     )
-    harness: str | None = 'assistant'
+    harness: Annotated[
+        str | None, Field(description="Defaults to the registry's default harness.")
+    ] = None
     model: str | None = None
     sandbox: str | None = None
     parts: list[message_schema.Part] | None = None

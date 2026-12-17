@@ -1,6 +1,7 @@
 import type {
   Conversation,
   DecideRequest,
+  Harnesses,
   Inbox,
   Message,
   Part,
@@ -44,6 +45,10 @@ export class Api {
 
   inbox(): Promise<Inbox> {
     return this.request("GET", "/inbox");
+  }
+
+  harnesses(): Promise<Harnesses> {
+    return this.request("GET", "/harnesses");
   }
 
   start(req: StartRequest): Promise<Session> {

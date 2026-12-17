@@ -10,12 +10,13 @@ from bright_protocol import (
     TextDeltaEvent,
     ToolCallEvent,
 )
-from conftest import idle
+from conftest import TOKEN, idle
+from fastapi.testclient import TestClient
 from test_registry import text
 
 from bright_registry.chat_api import session_events
-from bright_registry.main import main
-from bright_registry.registry import ME
+from bright_registry.main import create_app, main
+from bright_registry.registry import ME, Registry
 from bright_registry.store import Store
 
 
@@ -52,6 +53,37 @@ def test_start_a_conversation_with_the_assistant(client, registry):
     assert texts(client, session["id"]) == ["hello", "ok"]
     first = client.get(f"/api/v1/sessions/{session['id']}/transcript").json()["events"][0]
     assert "sender_id" not in first["message"]
+
+
+def test_lists_harnesses_with_the_default(client):
+    assert client.get("/api/v1/harnesses").json() == {
+        "harnesses": ["assistant", "fake", "other"],
+        "default": "assistant",
+    }
+
+
+def test_start_on_the_configured_default_harness(harness):
+    store = Store()
+    store.add_device("laptop", TOKEN)
+    registry = Registry(store, {"claude-code": harness, "other": harness}, "other")
+    with TestClient(create_app(registry), headers={"Authorization": f"Bearer {TOKEN}"}) as c:
+        assert c.get("/api/v1/harnesses").json()["default"] == "other"
+        assert c.post("/api/v1/sessions", json={}).json()["harness"] == "other"
+        assert (
+            c.post("/api/v1/sessions", json={"harness": "claude-code"}).json()["harness"]
+            == "claude-code"
+        )
+
+
+def test_start_without_harnesses():
+    store = Store()
+    store.add_device("laptop", TOKEN)
+    with TestClient(
+        create_app(Registry(store, {})), headers={"Authorization": f"Bearer {TOKEN}"}
+    ) as c:
+        assert c.get("/api/v1/harnesses").json() == {"harnesses": [], "default": None}
+        r = c.post("/api/v1/sessions", json={})
+        assert r.status_code == 400 and r.json()["detail"] == "no harness is configured"
 
 
 def test_unknown_harness_and_session(client):

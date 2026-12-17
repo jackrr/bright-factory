@@ -103,12 +103,28 @@ export interface Inbox {
   conversations: Conversation[];
 }
 /**
+ * The registry's configured harnesses, in config order.
+ *
+ * This interface was referenced by `Chat`'s JSON-Schema
+ * via the `definition` "Harnesses".
+ */
+export interface Harnesses {
+  harnesses: string[];
+  /**
+   * The harness a session starts on when StartRequest names none. Null when no harness is configured.
+   */
+  default: string | null;
+}
+/**
  * Starts a top-level session, optionally with a first message.
  *
  * This interface was referenced by `Chat`'s JSON-Schema
  * via the `definition` "StartRequest".
  */
 export interface StartRequest {
+  /**
+   * Defaults to the registry's default harness.
+   */
   harness?: string;
   model?: string;
   sandbox?: string;

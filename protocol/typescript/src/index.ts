@@ -4,6 +4,7 @@ export type {
   Attention,
   Conversation,
   DecideRequest,
+  Harnesses,
   Inbox,
   MessageEvent,
   ReadEvent,

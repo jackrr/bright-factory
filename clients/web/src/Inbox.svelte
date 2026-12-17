@@ -15,6 +15,18 @@
   let titles = $state<Record<string, string>>({});
   let error = $state<string | null>(null);
   let connected = $state(true);
+  let harnesses = $state<string[]>([]);
+  let harness = $state<string | undefined>();
+
+  $effect(() => {
+    api.harnesses().then(
+      (h) => {
+        harnesses = h.harnesses;
+        harness ??= h.default ?? undefined;
+      },
+      (err) => (err instanceof Unauthorized ? ctx.signOut() : (error = String(err))),
+    );
+  });
   const requested = new Set<string>();
 
   $effect(() => {
@@ -81,7 +93,7 @@
   });
 
   async function start(text: string) {
-    const s = await api.start({ parts: [{ type: "text", text }] });
+    const s = await api.start({ harness, parts: [{ type: "text", text }] });
     navigate(`/sessions/${s.id}`);
   }
 </script>
@@ -124,5 +136,16 @@
       </ul>
     {/if}
   </main>
-  <Composer placeholder="Start a conversation" onSend={start} />
+  <Composer placeholder="Start a conversation" onSend={start}>
+    {#snippet options()}
+      {#if harnesses.length > 1}
+        <label class="harness">
+          <span class="meta">Harness</span>
+          <select bind:value={harness}>
+            {#each harnesses as h (h)}<option value={h}>{h}</option>{/each}
+          </select>
+        </label>
+      {/if}
+    {/snippet}
+  </Composer>
 </div>

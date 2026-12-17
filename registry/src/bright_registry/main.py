@@ -26,7 +26,7 @@ def create_app(registry: Registry | None = None, web_root: Path | None = None) -
         if reg is None:
             cfg = config.load()
             store = Store(cfg.db)
-            reg = Registry(store, cfg.harnesses)
+            reg = Registry(store, cfg.harnesses, cfg.default_harness)
             if cfg.ntfy:
                 ntfy = Ntfy(cfg.ntfy.url, cfg.ntfy.token, cfg.web_url)
                 notifier = Notifier(reg, ntfy)

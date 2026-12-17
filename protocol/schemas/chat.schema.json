@@ -51,13 +51,33 @@
         }
       }
     },
+    "Harnesses": {
+      "title": "Harnesses",
+      "description": "The registry's configured harnesses, in config order.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["harnesses", "default"],
+      "properties": {
+        "harnesses": {
+          "type": "array",
+          "items": { "type": "string" }
+        },
+        "default": {
+          "type": ["string", "null"],
+          "description": "The harness a session starts on when StartRequest names none. Null when no harness is configured."
+        }
+      }
+    },
     "StartRequest": {
       "title": "StartRequest",
       "description": "Starts a top-level session, optionally with a first message.",
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "harness": { "type": "string", "default": "assistant" },
+        "harness": {
+          "type": "string",
+          "description": "Defaults to the registry's default harness."
+        },
         "model": { "type": "string" },
         "sandbox": { "type": "string" },
         "parts": {

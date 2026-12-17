@@ -51,9 +51,15 @@ class _Approval:
 
 
 class Registry:
-    def __init__(self, store: Store, harnesses: Mapping[str, Harness]):
+    def __init__(
+        self,
+        store: Store,
+        harnesses: Mapping[str, Harness],
+        default_harness: str | None = None,
+    ):
         self.store = store
         self.harnesses = harnesses
+        self.default_harness = default_harness or next(iter(harnesses), None)
         self.bus = Bus()
         self._turns: dict[str, asyncio.Task] = {}
         self._approvals: dict[str, _Approval] = {}

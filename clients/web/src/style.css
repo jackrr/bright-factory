@@ -232,6 +232,16 @@ code { font-size: 0.85em; }
 }
 .composer-row { display: flex; gap: 0.5rem; align-items: flex-end; }
 .composer textarea { resize: none; field-sizing: content; max-height: 10rem; }
+.harness { display: flex; align-items: center; gap: 0.4rem; margin-bottom: 0.5rem; }
+.harness select {
+  font: inherit;
+  font-size: 0.85rem;
+  color: inherit;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  padding: 0.2rem 0.6rem;
+}
 
 .login {
   max-width: 24rem;

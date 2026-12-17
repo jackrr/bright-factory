@@ -1,8 +1,15 @@
 <script lang="ts">
+  import type { Snippet } from "svelte";
+
   let {
     placeholder,
     onSend,
-  }: { placeholder: string; onSend: (text: string) => Promise<unknown> } = $props();
+    options,
+  }: {
+    placeholder: string;
+    onSend: (text: string) => Promise<unknown>;
+    options?: Snippet;
+  } = $props();
 
   let text = $state("");
   let busy = $state(false);
@@ -27,6 +34,7 @@
 
 <form class="composer" onsubmit={submit}>
   {#if error}<p class="error">{error}</p>{/if}
+  {@render options?.()}
   <div class="composer-row">
     <textarea
       rows="1"

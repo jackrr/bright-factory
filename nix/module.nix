@@ -51,9 +51,31 @@ in
       default = { };
       example = {
         sessions_mcp_url = "http://127.0.0.1:8100/mcp";
-        harness.claude-code.command = "claude-code-acp";
+        default_harness = "claude-code";
+        harness.claude-code.command = "claude-agent-acp";
       };
       description = "Registry config (TOML). The database defaults to the service's state directory.";
+    };
+
+    agentPackages = lib.mkOption {
+      type = lib.types.listOf lib.types.package;
+      default = [ ];
+      example = lib.literalExpression "[ pkgs.claude-agent-acp ]";
+      description = "Packages on the service's PATH, for the harness commands and the tools their agents run.";
+    };
+
+    environmentFile = lib.mkOption {
+      type = lib.types.nullOr lib.types.str;
+      default = null;
+      example = "/run/secrets/bright-registry.env";
+      description = "Environment file for the service and the agents it starts, e.g. CLAUDE_CODE_OAUTH_TOKEN=... or ANTHROPIC_API_KEY=...";
+    };
+
+    readWritePaths = lib.mkOption {
+      type = lib.types.listOf lib.types.str;
+      default = [ ];
+      example = [ "/srv/work" ];
+      description = "Paths agents may write besides the state directory, e.g. a harness's cwd. The service runs as a dynamic user, so they must be writable by it.";
     };
 
     ntfyTokenFile = lib.mkOption {
@@ -81,19 +103,25 @@ in
       after = [ "network-online.target" ];
       wants = [ "network-online.target" ];
 
+      path = cfg.agentPackages;
+
       environment = {
         BRIGHT_REGISTRY_HOST = cfg.host;
         BRIGHT_REGISTRY_PORT = toString cfg.port;
         BRIGHT_REGISTRY_CONFIG = configFile;
+        HOME = "/var/lib/bright-registry";
       };
 
       serviceConfig = {
         ExecStart = "${cfg.package}/bin/bright-registry";
         LoadCredential = lib.optional (cfg.ntfyTokenFile != null) "ntfy-token:${cfg.ntfyTokenFile}";
+        EnvironmentFile = lib.optional (cfg.environmentFile != null) cfg.environmentFile;
         Restart = "on-failure";
 
         DynamicUser = true;
         StateDirectory = "bright-registry";
+        WorkingDirectory = "/var/lib/bright-registry";
+        ReadWritePaths = cfg.readWritePaths;
         UMask = "0077";
 
         ProtectSystem = "strict";
@@ -111,7 +139,6 @@ in
         RestrictRealtime = true;
         RestrictSUIDSGID = true;
         LockPersonality = true;
-        MemoryDenyWriteExecute = true;
         RestrictAddressFamilies = [ "AF_INET" "AF_INET6" "AF_UNIX" ];
         CapabilityBoundingSet = "";
         SystemCallArchitectures = "native";

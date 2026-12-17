@@ -4,6 +4,7 @@ from typing import Annotated
 from bright_protocol import (
     Conversation,
     DecideRequest,
+    Harnesses,
     Inbox,
     Message,
     MessageEvent,
@@ -83,11 +84,19 @@ async def inbox(registry: Reg) -> Inbox:
     return Inbox(conversations=conversations)
 
 
+@router.get("/harnesses")
+async def harnesses(registry: Reg) -> Harnesses:
+    return Harnesses(harnesses=list(registry.harnesses), default=registry.default_harness)
+
+
 @router.post("/sessions", status_code=201, **EXCLUDE_UNSET)
 async def start(req: StartRequest, registry: Reg) -> Session:
+    harness = req.harness or registry.default_harness
+    if harness is None:
+        raise RegistryError("no harness is configured")
     return registry.create_session(
         ME,
-        harness=req.harness or "assistant",
+        harness=harness,
         model=req.model,
         sandbox=req.sandbox,
         task=req.parts,
