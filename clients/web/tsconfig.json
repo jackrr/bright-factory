@@ -1,0 +1,19 @@
+{
+  "compilerOptions": {
+    "target": "es2023",
+    "module": "esnext",
+    "moduleResolution": "bundler",
+    "lib": ["es2023", "dom", "dom.iterable"],
+    "strict": true,
+    "noEmit": true,
+    "allowImportingTsExtensions": true,
+    "verbatimModuleSyntax": true,
+    "erasableSyntaxOnly": true,
+    "skipLibCheck": true,
+    "types": ["node", "svelte", "vite/client"],
+    "paths": {
+      "@bright-factory/protocol": ["../../protocol/typescript/src/index.ts"]
+    }
+  },
+  "include": ["src", "vite.config.ts"]
+}

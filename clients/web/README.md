@@ -1,3 +1,33 @@
 # clients/web
 
-Browser chat client (TypeScript), using `@bright-factory/protocol`. Not started yet.
+Browser chat client (TypeScript, Svelte 5, Vite), a thin client on the [chat API](../../protocol/README.md). Phone-first.
+
+- **Inbox** (`/`): top-level conversations by attention, `needs-me` first, with unread marks. Follows `GET /stream` and refetches on change. Start a conversation from the composer.
+- **Conversation** (`/sessions/<id>`): replays the transcript, then streams live: text deltas and tool calls while a turn runs, then the finished message. Renders links, files, artifacts, questions (answer in place), approvals (approve or deny) and status parts. Marks the session read while it is on screen.
+- **Session tree**: the header's "N sessions" lists the tree; tap a session to attach to it. Back goes to the parent.
+
+Push notifications open `<web_url>/sessions/<id>`, which lands on the conversation.
+
+## Serving
+
+The registry serves the built client at `/`, from `web_root` in its config, so the client and the API share an origin. The NixOS module sets `web_root` to `packages.web` (`services.bright-registry.webPackage`). Set `web_url` to the registry's URL for push deep links.
+
+## Auth
+
+Each device signs in with its device token (`sudo bright-registry add-device <name>`), kept in `localStorage`. Streams use `fetch`, not `EventSource`, so they can send the bearer token; they reconnect from the last message seq.
+
+## Installing on a phone
+
+The client has a web app manifest. Browsers install it as an app only over HTTPS, e.g. through `tailscale serve`.
+
+## Development
+
+```sh
+npm install
+npm test                                    # node --test, no browser
+BRIGHT_REGISTRY_URL=http://<registry-host>:8100 npm run dev   # proxies /api to the registry
+npm run check                               # svelte-check (types and a11y)
+npm run build                               # svelte-check, then vite build into dist/
+```
+
+`@bright-factory/protocol` resolves to `protocol/typescript/src` through a Vite alias and a tsconfig path.

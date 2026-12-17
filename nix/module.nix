@@ -23,6 +23,12 @@ in
       default = self.packages.${pkgs.stdenv.hostPlatform.system}.registry;
     };
 
+    webPackage = lib.mkOption {
+      type = lib.types.nullOr lib.types.package;
+      default = self.packages.${pkgs.stdenv.hostPlatform.system}.web;
+      description = "The browser client, served at /. null serves the API only.";
+    };
+
     host = lib.mkOption {
       type = lib.types.str;
       default = "127.0.0.1";
@@ -59,6 +65,10 @@ in
   };
 
   config = lib.mkIf cfg.enable {
+    services.bright-registry.settings.web_root = lib.mkIf (cfg.webPackage != null) (
+      lib.mkDefault "${cfg.webPackage}"
+    );
+
     environment.systemPackages = [ admin ];
 
     networking.firewall.interfaces = lib.genAttrs cfg.firewallInterfaces (_: {

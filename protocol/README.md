@@ -15,7 +15,7 @@ The chat API is how clients (terminal, Emacs, browser) talk to the registry. Cli
 
 ### Auth
 
-Every request carries `Authorization: Bearer <device token>`. Each device has its own token. On big-guy:
+Every request carries `Authorization: Bearer <device token>`. Each device has its own token. On the registry host:
 
 ```sh
 sudo bright-registry add-device phone    # prints the token once
