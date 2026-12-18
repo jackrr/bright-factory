@@ -14,6 +14,7 @@ from acp.schema import (
     HttpHeader,
     HttpMcpServer,
     Implementation,
+    McpServerStdio,
     PermissionOption,
     TextContentBlock,
     ToolCallProgress,
@@ -91,6 +92,7 @@ class AcpHarness:
     cwd: str = field(default_factory=os.getcwd)
     env: Mapping[str, str] = field(default_factory=dict)
     sessions_mcp_url: str | None = None
+    mcp_servers: Sequence[McpServerStdio] = ()
     _agents: dict[str, _Agent] = field(default_factory=dict, init=False)
 
     async def run_turn(self, turn: Turn) -> None:
@@ -160,17 +162,18 @@ class AcpHarness:
             await stack.aclose()
             raise
 
-    def _mcp_servers(self, turn: Turn) -> list[HttpMcpServer]:
-        if not self.sessions_mcp_url:
-            return []
-        token = turn.issue_token()
-        return [
-            HttpMcpServer(
-                name="sessions",
-                url=self.sessions_mcp_url,
-                headers=[HttpHeader(name="Authorization", value=f"Bearer {token}")],
+    def _mcp_servers(self, turn: Turn) -> list[HttpMcpServer | McpServerStdio]:
+        servers: list[HttpMcpServer | McpServerStdio] = list(self.mcp_servers)
+        if self.sessions_mcp_url:
+            token = turn.issue_token()
+            servers.append(
+                HttpMcpServer(
+                    name="sessions",
+                    url=self.sessions_mcp_url,
+                    headers=[HttpHeader(name="Authorization", value=f"Bearer {token}")],
+                )
             )
-        ]
+        return servers
 
 
 async def _deny(action: str, tool_call_id: str | None) -> bool:

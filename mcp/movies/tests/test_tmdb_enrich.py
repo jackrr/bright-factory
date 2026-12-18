@@ -4,8 +4,8 @@ from pathlib import Path
 import httpx
 import pytest
 
-from recommend_a_movie.tmdb.client import TmdbClient
-from recommend_a_movie.tmdb.enrich import enrich_film
+from movies.tmdb.client import TmdbClient
+from movies.tmdb.enrich import enrich_film
 
 FIXTURES = Path(__file__).parent / "fixtures"
 

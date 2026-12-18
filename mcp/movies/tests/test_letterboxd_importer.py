@@ -3,7 +3,7 @@ from pathlib import Path
 
 import pytest
 
-from recommend_a_movie.letterboxd.importer import (
+from movies.letterboxd.importer import (
     ExportMissingFilesError,
     ExportNotFoundError,
     extract_export,

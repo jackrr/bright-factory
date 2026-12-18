@@ -1,18 +1,18 @@
-import sqlite3
-
 import pytest
 
-from recommend_a_movie.storage.repository import Film, count_films, search_films, upsert_film
+from movies.storage.db import connect
+from movies.storage.repository import (
+    Film,
+    count_films,
+    find_by_tmdb_id,
+    search_films,
+    upsert_film,
+)
 
 
 @pytest.fixture
 def conn():
-    from recommend_a_movie.storage.db import SCHEMA
-
-    connection = sqlite3.connect(":memory:")
-    connection.row_factory = sqlite3.Row
-    connection.execute(SCHEMA)
-    connection.commit()
+    connection = connect(":memory:")
     yield connection
     connection.close()
 
@@ -142,3 +142,24 @@ def test_search_with_no_filters_returns_all(conn):
     upsert_film(conn, make_film(letterboxd_uri="b"))
 
     assert len(search_films(conn)) == 2
+
+
+def test_upsert_without_letterboxd_uri_inserts_each_film(conn):
+    first = upsert_film(conn, make_film(letterboxd_uri=None, tmdb_id=1))
+    second = upsert_film(conn, make_film(letterboxd_uri=None, tmdb_id=2))
+
+    assert first.id != second.id
+    assert count_films(conn) == 2
+
+
+def test_upsert_by_id_updates_in_place(conn):
+    film = upsert_film(conn, make_film(letterboxd_uri=None, tmdb_id=1))
+    film.is_watchlist = True
+    upsert_film(conn, film)
+
+    assert count_films(conn) == 1
+    assert find_by_tmdb_id(conn, 1).is_watchlist is True
+
+
+def test_find_by_tmdb_id_missing(conn):
+    assert find_by_tmdb_id(conn, 404) is None

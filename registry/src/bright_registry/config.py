@@ -3,6 +3,8 @@ import tomllib
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from acp.schema import EnvVariable, McpServerStdio
+
 from bright_registry.acp import AcpHarness
 
 
@@ -40,11 +42,18 @@ def load(env: dict[str, str] = os.environ) -> Config:
     [ntfy]
     url = "https://ntfy.example/bright"  # the topic
     token_file = "/run/secrets/ntfy-token"  # default: $CREDENTIALS_DIRECTORY/ntfy-token
+
+    [mcp.movies]  # stdio MCP servers given to every harness's agents
+    command = "movies"
+    args = []
+    env = { }
+    pass_env = ["TMDB_API_KEY"]  # copied from the registry's environment
     """
     path = env.get("BRIGHT_REGISTRY_CONFIG")
     raw = tomllib.loads(Path(path).read_text()) if path else {}
     state_dir = Path(env.get("STATE_DIRECTORY", "."))
     mcp_url = raw.get("sessions_mcp_url")
+    mcp_servers = [_mcp_server(name, m, env) for name, m in raw.get("mcp", {}).items()]
     harnesses = {
         name: AcpHarness(
             command=h["command"],
@@ -52,6 +61,7 @@ def load(env: dict[str, str] = os.environ) -> Config:
             cwd=h.get("cwd", os.getcwd()),
             env=h.get("env", {}),
             sessions_mcp_url=h.get("sessions_mcp_url", mcp_url),
+            mcp_servers=mcp_servers,
         )
         for name, h in raw.get("harness", {}).items()
     }
@@ -65,6 +75,16 @@ def load(env: dict[str, str] = os.environ) -> Config:
         ntfy=_ntfy(raw["ntfy"], env) if "ntfy" in raw else None,
         web_url=raw.get("web_url"),
         web_root=Path(raw["web_root"]) if "web_root" in raw else None,
+    )
+
+
+def _mcp_server(name: str, raw: dict, env: dict[str, str]) -> McpServerStdio:
+    variables = {**raw.get("env", {}), **{k: env[k] for k in raw.get("pass_env", []) if k in env}}
+    return McpServerStdio(
+        name=name,
+        command=raw["command"],
+        args=raw.get("args", []),
+        env=[EnvVariable(name=k, value=v) for k, v in variables.items()],
     )
 
 

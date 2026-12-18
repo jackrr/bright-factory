@@ -7,8 +7,9 @@ from typing import Any
 
 @dataclass
 class Film:
-    letterboxd_uri: str
     title: str
+    letterboxd_uri: str | None = None
+    id: int | None = None
     year: int | None = None
     is_watched: bool = False
     is_watchlist: bool = False
@@ -24,49 +25,55 @@ class Film:
     last_refreshed_at: str | None = None
 
 
-def upsert_film(conn: sqlite3.Connection, film: Film) -> None:
-    conn.execute(
-        """
-        INSERT INTO films (
-            letterboxd_uri, title, year, is_watched, is_watchlist, is_liked,
-            user_rating, watched_date, tmdb_id, genres, director, "cast",
-            country, runtime_minutes, last_refreshed_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-        ON CONFLICT(letterboxd_uri) DO UPDATE SET
-            title=excluded.title,
-            year=excluded.year,
-            is_watched=excluded.is_watched,
-            is_watchlist=excluded.is_watchlist,
-            is_liked=excluded.is_liked,
-            user_rating=excluded.user_rating,
-            watched_date=excluded.watched_date,
-            tmdb_id=excluded.tmdb_id,
-            genres=excluded.genres,
-            director=excluded.director,
-            "cast"=excluded."cast",
-            country=excluded.country,
-            runtime_minutes=excluded.runtime_minutes,
-            last_refreshed_at=excluded.last_refreshed_at
-        """,
-        (
-            film.letterboxd_uri,
-            film.title,
-            film.year,
-            int(film.is_watched),
-            int(film.is_watchlist),
-            int(film.is_liked),
-            film.user_rating,
-            film.watched_date,
-            film.tmdb_id,
-            json.dumps(film.genres),
-            film.director,
-            json.dumps(film.cast),
-            film.country,
-            film.runtime_minutes,
-            film.last_refreshed_at or datetime.now(timezone.utc).isoformat(),
-        ),
+_COLUMNS = (
+    "letterboxd_uri", "title", "year", "is_watched", "is_watchlist", "is_liked",
+    "user_rating", "watched_date", "tmdb_id", "genres", "director", "cast",
+    "country", "runtime_minutes", "last_refreshed_at",
+)
+_QUOTED = [f'"{c}"' for c in _COLUMNS]
+
+
+def upsert_film(conn: sqlite3.Connection, film: Film) -> Film:
+    """Updates the film by id, else by letterboxd_uri, else inserts it. Sets film.id."""
+    values = (
+        film.letterboxd_uri,
+        film.title,
+        film.year,
+        int(film.is_watched),
+        int(film.is_watchlist),
+        int(film.is_liked),
+        film.user_rating,
+        film.watched_date,
+        film.tmdb_id,
+        json.dumps(film.genres),
+        film.director,
+        json.dumps(film.cast),
+        film.country,
+        film.runtime_minutes,
+        film.last_refreshed_at or datetime.now(timezone.utc).isoformat(),
     )
+    if film.id is not None:
+        assignments = ", ".join(f"{c} = ?" for c in _QUOTED)
+        conn.execute(f"UPDATE films SET {assignments} WHERE id = ?", (*values, film.id))
+    else:
+        updates = ", ".join(f"{c} = excluded.{c}" for c in _QUOTED[1:])
+        (film.id,) = conn.execute(
+            f"""
+            INSERT INTO films ({", ".join(_QUOTED)}) VALUES ({", ".join("?" * len(_QUOTED))})
+            ON CONFLICT(letterboxd_uri) DO UPDATE SET {updates}
+            RETURNING id
+            """,
+            values,
+        ).fetchone()
     conn.commit()
+    return film
+
+
+def find_by_tmdb_id(conn: sqlite3.Connection, tmdb_id: int) -> Film | None:
+    row = conn.execute(
+        "SELECT * FROM films WHERE tmdb_id = ? ORDER BY id LIMIT 1", (tmdb_id,)
+    ).fetchone()
+    return _row_to_film(row) if row else None
 
 
 def count_films(conn: sqlite3.Connection) -> int:
@@ -75,6 +82,7 @@ def count_films(conn: sqlite3.Connection) -> int:
 
 def _row_to_film(row: sqlite3.Row) -> Film:
     return Film(
+        id=row["id"],
         letterboxd_uri=row["letterboxd_uri"],
         title=row["title"],
         year=row["year"],

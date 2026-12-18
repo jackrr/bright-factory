@@ -1,5 +1,5 @@
 [tool.uv.workspace]
-members = ["protocol/python", "registry", "mcp/recommend-a-movie"]
+members = ["protocol/python", "registry", "mcp/movies"]
 
 [dependency-groups]
 dev = [

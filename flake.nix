@@ -44,6 +44,7 @@
     {
       packages.${system} = rec {
         registry = pythonSet.mkVirtualEnv "bright-registry-env" { bright-registry = [ ]; };
+        movies = pythonSet.mkVirtualEnv "movies-env" { movies = [ ]; };
         protocol-types = protocolTypes;
         web = import ./nix/web.nix { inherit pkgs; src = ./.; };
         default = registry;

@@ -17,12 +17,14 @@ class TmdbClient:
         response.raise_for_status()
         return response.json()
 
-    def search_movie(self, title: str, year: int | None = None) -> dict[str, Any] | None:
+    def search_movies(self, title: str, year: int | None = None) -> list[dict[str, Any]]:
         params: dict[str, Any] = {"query": title}
         if year is not None:
             params["year"] = year
-        data = self._get("/search/movie", params)
-        results = data.get("results") or []
+        return self._get("/search/movie", params).get("results") or []
+
+    def search_movie(self, title: str, year: int | None = None) -> dict[str, Any] | None:
+        results = self.search_movies(title, year)
         return results[0] if results else None
 
     def get_movie_details(self, tmdb_id: int) -> dict[str, Any]:

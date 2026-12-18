@@ -35,7 +35,7 @@ def extract_export(zip_path: Path, dest_dir: Path | None = None) -> ExportPaths:
     if not zip_path.exists():
         raise ExportNotFoundError(f"Letterboxd export zip not found: {zip_path}")
 
-    extract_to = dest_dir or Path(tempfile.mkdtemp(prefix="recommend-a-movie-export-"))
+    extract_to = dest_dir or Path(tempfile.mkdtemp(prefix="movies-export-"))
 
     with zipfile.ZipFile(zip_path) as zf:
         names = set(zf.namelist())

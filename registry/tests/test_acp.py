@@ -2,6 +2,7 @@ import sys
 from pathlib import Path
 
 import pytest
+from acp.schema import McpServerStdio
 from bright_protocol import MessageEvent, TextPart, ToolCallEvent
 
 from bright_registry.acp import AcpHarness
@@ -99,3 +100,14 @@ async def test_asks_me_to_approve_a_permission_request():
     assert replies(registry, s.id)[-1] == "[sessions:Bearer ] no"
     assert registry.session(s.id).status.root == "idle"
     await registry.shutdown()
+
+
+async def test_gives_the_agent_configured_mcp_servers():
+    harness = echo_harness()
+    harness.mcp_servers = [McpServerStdio(name="movies", command="movies", args=[], env=[])]
+    registry = Registry(Store(), {"echo": harness})
+    s = registry.create_session(ME, harness="echo", task=[TextPart(type="text", text="hi")])
+    await registry.idle()
+    await registry.shutdown()
+
+    assert replies(registry, s.id) == ["[movies:movies,sessions:Bearer ] hi"]

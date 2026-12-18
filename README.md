@@ -9,7 +9,7 @@ One repo for the Bright Factory orchestrator, its protocol, agents, tools and cl
 | `protocol/` | The contract: chat API, message parts, sessions-tool schemas. JSON Schema in `protocol/schemas/` is the source of truth; Python and TypeScript types are generated from it. |
 | `registry/` | Sessions, mailboxes, routing, ACP client, sessions MCP server, chat API server and notifier. One deployable; the chat API is the registry's client-facing side, kept as its own module. |
 | `agents/assistant/` | The Deep Agents assistant and its ACP adapter. |
-| `mcp/` | MCP servers: jellyfin, letterboxd, linear-triage. |
+| `mcp/` | MCP servers: movies (watchlist and recommendations); jellyfin and linear-triage to come. |
 | `sandboxes/` | The sandbox launcher and the manifest format. Per-app `devcontainer.json` files stay in each app's repo; manifests point at them. |
 | `clients/tui/` | Terminal chat client. |
 | `clients/emacs/` | Emacs chat client. Reads plain JSON; installs from this subdirectory with straight.el. |
@@ -42,16 +42,30 @@ uv sync --all-packages
 uv run pytest
 ```
 
-The Python packages form one uv workspace (`protocol/python`, `registry`). The browser client builds with npm; see [`clients/web/README.md`](clients/web/README.md).
+The Python packages form one uv workspace (`protocol/python`, `registry`, `mcp/movies`). The browser client builds with npm; see [`clients/web/README.md`](clients/web/README.md).
 
 ## Build and deploy
 
 ```sh
 nix build .#registry
+nix build .#movies
 nix build .#web
 nix flake check
 ```
 
-The flake exports `packages.x86_64-linux.registry`, `packages.x86_64-linux.web` (the browser client) and `nixosModules.default`, which defines `services.bright-registry` (`enable`, `host`, `port`; `webPackage`, the browser client served at `/`, default `packages.web`; default `127.0.0.1:8100`; `settings` for the registry's TOML config, e.g. the ACP harness commands and the ntfy topic, see `registry/src/bright_registry/config.py`; `ntfyTokenFile` for the topic's access token; `agentPackages`, put on the service's PATH for the harness commands, e.g. `pkgs.claude-agent-acp`; `environmentFile` for the agents' secrets, e.g. `CLAUDE_CODE_OAUTH_TOKEN`; `readWritePaths` for directories agents may write besides the state directory, which is also their `HOME` and default `cwd`). `firewallInterfaces` opens the port on the given interfaces; with `host = "0.0.0.0"` and `firewallInterfaces = [ "tailscale0" ]` the chat API is reachable over the tailnet. The module also installs a `bright-registry` admin command that runs the CLI as the service user, e.g. `sudo bright-registry add-device phone`. A host that imports the module deploys a new version by bumping this flake input.
+The flake exports `packages.x86_64-linux.registry`, `packages.x86_64-linux.movies` (the movies MCP server), `packages.x86_64-linux.web` (the browser client) and `nixosModules.default`, which defines `services.bright-registry` (`enable`, `host`, `port`; `webPackage`, the browser client served at `/`, default `packages.web`; default `127.0.0.1:8100`; `settings` for the registry's TOML config, e.g. the ACP harness commands and the ntfy topic, see `registry/src/bright_registry/config.py`; `ntfyTokenFile` for the topic's access token; `agentPackages`, put on the service's PATH for the harness commands and MCP servers, e.g. `pkgs.claude-agent-acp` and `packages.movies`; `environmentFile` for the agents' secrets, e.g. `CLAUDE_CODE_OAUTH_TOKEN`; `readWritePaths` for directories agents may write besides the state directory, which is also their `HOME` and default `cwd`). `firewallInterfaces` opens the port on the given interfaces; with `host = "0.0.0.0"` and `firewallInterfaces = [ "tailscale0" ]` the chat API is reachable over the tailnet. The module also installs a `bright-registry` admin command that runs the CLI as the service user, e.g. `sudo bright-registry add-device phone`. A host that imports the module deploys a new version by bumping this flake input.
 
 The chat API (the registry's client protocol) is documented in [`protocol/README.md`](protocol/README.md).
+
+### Movies MCP server
+
+To give agents the movies tools, add `packages.movies` to `agentPackages`, put `TMDB_API_KEY=...` in `environmentFile`, and set:
+
+```nix
+services.bright-registry.settings.mcp.movies = {
+  command = "movies";
+  pass_env = [ "TMDB_API_KEY" ];
+};
+```
+
+The library lives at `/var/lib/bright-registry/.movies/movies.db` (the agents' `HOME` is the state directory). To seed it from Letterboxd, put the export zip there as `letterboxd-*.zip` and ask the assistant to import it.

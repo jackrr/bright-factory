@@ -1,7 +1,7 @@
 from pathlib import Path
 
-from recommend_a_movie.letterboxd.importer import ExportPaths
-from recommend_a_movie.letterboxd.parse import parse_export
+from movies.letterboxd.importer import ExportPaths
+from movies.letterboxd.parse import parse_export
 
 FIXTURES = Path(__file__).parent / "fixtures"
 

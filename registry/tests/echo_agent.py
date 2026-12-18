@@ -30,7 +30,8 @@ class EchoAgent:
 
     async def prompt(self, session_id: str, prompt: list, **kwargs: Any) -> PromptResponse:
         servers = ",".join(
-            f"{s.name}:{s.headers[0].value[:7]}" for s in self.mcp[session_id]
+            f"{s.name}:{s.headers[0].value[:7]}" if hasattr(s, "headers") else f"{s.name}:{s.command}"
+            for s in self.mcp[session_id]
         )
         texts = " / ".join(b.text for b in prompt)
         if texts.startswith("may I "):
