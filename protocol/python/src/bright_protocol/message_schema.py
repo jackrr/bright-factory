@@ -58,8 +58,12 @@ class QuestionPart(BaseModel):
     )
     type: Literal['question']
     question_id: str
-    session_id: Annotated[str, Field(description='The child session that asked.')]
+    session_id: Annotated[str, Field(description='The session that asked.')]
     text: str
+    options: Annotated[
+        list[str] | None,
+        Field(description='Suggested answers. Any text is still a valid answer.'),
+    ] = None
 
 
 class AnswerPart(BaseModel):

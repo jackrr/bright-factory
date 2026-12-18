@@ -50,7 +50,7 @@ def test_tool_calls_are_spans_under_the_given_traceparent(tmp_path):
                 "clientInfo": {"name": "test", "version": "0"},
             }),
             rpc(None, "notifications/initialized", {}),
-            rpc(2, "tools/call", {"name": "search_movies", "arguments": {}}),
+            rpc(2, "tools/call", {"name": "search_movies", "arguments": {"genre": "Horror"}}),
         ]
     )
     proc = subprocess.Popen(
@@ -84,3 +84,62 @@ def test_tool_calls_are_spans_under_the_given_traceparent(tmp_path):
     [call] = [s for s in spans if s.name == "tools/call search_movies"]
     assert call.trace_id.hex() == TRACE_ID
     assert call.parent_span_id.hex() == PARENT_ID
+    attrs = {a.key: a.value.string_value for a in call.attributes}
+    assert json.loads(attrs["input.value"]) == {"genre": "Horror"}
+    assert json.loads(attrs["output.value"]) == replies[1]["result"]
+
+
+def test_each_request_follows_the_traceparent_file(tmp_path):
+    server, received = collector()
+    port = server.server_address[1]
+    trace_file = tmp_path / "traceparent"
+    trace_file.write_text(f"00-{TRACE_ID}-{PARENT_ID}-01")
+    proc = subprocess.Popen(
+        [sys.executable, "-m", "movies.server"],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        text=True,
+        env={
+            **os.environ,
+            "MOVIES_DB_PATH": str(tmp_path / "movies.db"),
+            "OTEL_EXPORTER_OTLP_TRACES_ENDPOINT": f"http://127.0.0.1:{port}/v1/traces",
+            "TRACEPARENT": f"00-{TRACE_ID}-{PARENT_ID}-01",
+            "BRIGHT_TRACEPARENT_FILE": str(trace_file),
+        },
+    )
+
+    def call(id: int, parent: str) -> None:
+        trace_file.write_text(f"00-{TRACE_ID}-{parent}-01")
+        proc.stdin.write(rpc(id, "tools/call", {"name": "search_movies", "arguments": {}}))
+        proc.stdin.flush()
+        proc.stdout.readline()
+
+    proc.stdin.write(
+        rpc(1, "initialize", {
+            "protocolVersion": "2025-06-18",
+            "capabilities": {},
+            "clientInfo": {"name": "test", "version": "0"},
+        })
+        + rpc(None, "notifications/initialized", {})
+    )
+    proc.stdin.flush()
+    proc.stdout.readline()
+    call(2, "1111111111111111")
+    call(3, "2222222222222222")
+    proc.stdin.close()
+    proc.wait(timeout=10)
+    server.shutdown()
+
+    calls = sorted(
+        (
+            span
+            for request in received
+            for resource in request.resource_spans
+            for scope in resource.scope_spans
+            for span in scope.spans
+            if span.name == "tools/call search_movies"
+        ),
+        key=lambda s: s.start_time_unix_nano,
+    )
+    assert [c.parent_span_id.hex() for c in calls] == ["1111111111111111", "2222222222222222"]
+    assert {c.trace_id.hex() for c in calls} == {TRACE_ID}

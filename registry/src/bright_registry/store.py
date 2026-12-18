@@ -276,6 +276,9 @@ class Store:
             (answer, now().isoformat(), question_id),
         )
 
+    def drop_question(self, question_id: str) -> None:
+        self.db.execute("DELETE FROM questions WHERE id = ?", (question_id,))
+
     def roots(self, archived: bool = False) -> list[Session]:
         rows = self.db.execute(
             f"SELECT {SESSION_COLUMNS} FROM sessions WHERE parent_id IS NULL AND archived = ? "

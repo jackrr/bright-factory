@@ -90,7 +90,10 @@ def search_movies(
 @mcp.tool()
 def search_tmdb(title: str, year: int | None = None) -> list[dict]:
     """Find films on TMDB by title, with whether each is already watched or on the
-    watchlist. Use it to get the tmdb_id for the other tools."""
+    watchlist. Use it to get the tmdb_id for the other tools. TMDB matches titles
+    closely, so when no result's title matches the one asked for, search again with
+    other plausible spellings: the user may have mistyped it, or spelled it right
+    and the title itself is unusual (e.g. "Werwulf", not "Werewolf")."""
     conn, tmdb_client = _get_context()
     return tools.search_tmdb(conn, tmdb_client, title, year)
 
@@ -128,7 +131,7 @@ def mark_watched(
 
 
 def main() -> None:
-    tracing.setup()
+    tracing.setup(mcp)
     mcp.run()
 
 

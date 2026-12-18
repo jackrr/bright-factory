@@ -72,7 +72,7 @@ export interface ArtifactPart {
   title?: string;
 }
 /**
- * A question from a child session to its parent.
+ * A question from a child session to its parent, or from a session to me mid-turn.
  *
  * This interface was referenced by `Message`'s JSON-Schema
  * via the `definition` "QuestionPart".
@@ -81,10 +81,14 @@ export interface QuestionPart {
   type: "question";
   question_id: string;
   /**
-   * The child session that asked.
+   * The session that asked.
    */
   session_id: string;
   text: string;
+  /**
+   * Suggested answers. Any text is still a valid answer.
+   */
+  options?: string[];
 }
 /**
  * An answer to a question, delivered to the session that asked.

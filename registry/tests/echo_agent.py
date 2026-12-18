@@ -1,4 +1,5 @@
 import asyncio
+import json
 import os
 import uuid
 from typing import Any
@@ -7,6 +8,8 @@ from acp import InitializeResponse, NewSessionResponse, PromptResponse, run_agen
 from acp.schema import (
     AgentMessageChunk,
     AllowedOutcome,
+    ElicitationFormSessionMode,
+    ElicitationSchema,
     PermissionOption,
     TextContentBlock,
     ToolCallLocation,
@@ -22,7 +25,14 @@ class EchoAgent:
         self.mcp: dict[str, Any] = {}
         self.cancelled = asyncio.Event()
 
-    async def initialize(self, protocol_version: int, **kwargs: Any) -> InitializeResponse:
+    async def initialize(
+        self, protocol_version: int, client_capabilities=None, **kwargs: Any
+    ) -> InitializeResponse:
+        self.can_elicit = bool(
+            client_capabilities
+            and client_capabilities.elicitation
+            and client_capabilities.elicitation.form is not None
+        )
         return InitializeResponse(protocol_version=protocol_version)
 
     async def new_session(self, cwd: str, mcp_servers=None, **kwargs: Any) -> NewSessionResponse:
@@ -58,6 +68,41 @@ class EchoAgent:
                 ],
             )
             texts = r.outcome.option_id if isinstance(r.outcome, AllowedOutcome) else "cancelled"
+        if texts.startswith("pick ") and self.can_elicit:
+            options = texts.removeprefix("pick ").split(",")
+            r = await self.conn.create_elicitation(
+                message="Which film?",
+                mode=ElicitationFormSessionMode(
+                    session_id=session_id,
+                    requested_schema=ElicitationSchema(
+                        properties={
+                            "film": {
+                                "type": "string",
+                                "title": "Which film should I add?",
+                                "oneOf": [{"const": f"id-{o}", "title": o} for o in options],
+                            },
+                            "film_custom": {"type": "string", "title": "Which film (other)"},
+                        },
+                    ),
+                ),
+            )
+            texts = json.dumps({"action": r.action, "content": getattr(r, "content", None)})
+        if texts == "trace-file":
+            [path] = [
+                e.value
+                for s in self.mcp[session_id]
+                for e in getattr(s, "env", [])
+                if e.name == "BRIGHT_TRACEPARENT_FILE"
+            ]
+            update = dict(session_update="tool_call_update", tool_call_id="t3")
+            await self.conn.session_update(
+                session_id, ToolCallStart(session_update="tool_call", tool_call_id="t3", title="Lookup")
+            )
+            await asyncio.sleep(0.2)
+            during = open(path).read()
+            await self.conn.session_update(session_id, ToolCallProgress(**update, status="completed"))
+            await asyncio.sleep(0.2)
+            texts = f"{during} {open(path).read()}"
         if texts.startswith("env "):
             texts = os.environ.get(texts.removeprefix("env "), "")
         if texts.startswith("mcp-env "):
@@ -98,4 +143,4 @@ class EchoAgent:
 
 
 if __name__ == "__main__":
-    asyncio.run(run_agent(EchoAgent()))
+    asyncio.run(run_agent(EchoAgent(), use_unstable_protocol=True))

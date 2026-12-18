@@ -196,6 +196,7 @@ code { font-size: 0.85em; }
 .question .composer { padding: 0; border: 0; background: none; }
 .answer { border-left: 3px solid var(--done); padding-left: 0.6rem; }
 .actions { display: flex; gap: 0.5rem; }
+.options { flex-wrap: wrap; }
 .decision { margin: 0; font-size: 0.85rem; }
 .decision-approved { color: var(--done); }
 .decision-denied { color: var(--failed); }
