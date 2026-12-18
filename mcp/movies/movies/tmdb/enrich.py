@@ -17,13 +17,6 @@ class TmdbMetadata:
     runtime_minutes: int | None = None
 
 
-def enrich_film(client: TmdbClient, title: str, year: int | None) -> TmdbMetadata | None:
-    search_result = client.search_movie(title, year)
-    if search_result is None:
-        return None
-    return fetch_metadata(client, search_result["id"])
-
-
 def fetch_metadata(client: TmdbClient, tmdb_id: int) -> TmdbMetadata:
     details = client.get_movie_details(tmdb_id)
     credits = client.get_movie_credits(tmdb_id)

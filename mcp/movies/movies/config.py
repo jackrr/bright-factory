@@ -7,22 +7,10 @@ from pathlib import Path
 class Config:
     tmdb_api_key: str
     db_path: Path
-    import_path: Path
 
 
 def load_config() -> Config:
-    tmdb_api_key = os.environ.get("TMDB_API_KEY", "")
-
-    db_path = Path(os.environ.get("MOVIES_DB_PATH") or Path.home() / ".movies" / "movies.db")
-
-    import_path_env = os.environ.get("LETTERBOXD_EXPORT_PATH")
-    import_path = Path(import_path_env) if import_path_env else _default_export_zip(db_path.parent)
-
-    return Config(tmdb_api_key=tmdb_api_key, db_path=db_path, import_path=import_path)
-
-
-def _default_export_zip(directory: Path) -> Path:
-    matches = sorted(directory.glob("letterboxd-*.zip"))
-    if matches:
-        return matches[-1]
-    return directory / "letterboxd-export.zip"
+    return Config(
+        tmdb_api_key=os.environ.get("TMDB_API_KEY", ""),
+        db_path=Path(os.environ.get("MOVIES_DB_PATH") or Path.home() / ".movies" / "movies.db"),
+    )

@@ -1,42 +1,39 @@
 import json
 import sqlite3
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
 from typing import Any
 
 
 @dataclass
 class Film:
+    tmdb_id: int
     title: str
-    letterboxd_uri: str | None = None
-    id: int | None = None
     year: int | None = None
     is_watched: bool = False
     is_watchlist: bool = False
     is_liked: bool = False
     user_rating: float | None = None
     watched_date: str | None = None
-    tmdb_id: int | None = None
     genres: list[str] = field(default_factory=list)
     director: str | None = None
     cast: list[str] = field(default_factory=list)
     country: str | None = None
     runtime_minutes: int | None = None
-    last_refreshed_at: str | None = None
 
 
-_COLUMNS = (
-    "letterboxd_uri", "title", "year", "is_watched", "is_watchlist", "is_liked",
-    "user_rating", "watched_date", "tmdb_id", "genres", "director", "cast",
-    "country", "runtime_minutes", "last_refreshed_at",
-)
-_QUOTED = [f'"{c}"' for c in _COLUMNS]
+_COLUMNS = [
+    f'"{c}"'
+    for c in (
+        "tmdb_id", "title", "year", "is_watched", "is_watchlist", "is_liked",
+        "user_rating", "watched_date", "genres", "director", "cast",
+        "country", "runtime_minutes",
+    )
+]
 
 
 def upsert_film(conn: sqlite3.Connection, film: Film) -> Film:
-    """Updates the film by id, else by letterboxd_uri, else inserts it. Sets film.id."""
     values = (
-        film.letterboxd_uri,
+        film.tmdb_id,
         film.title,
         film.year,
         int(film.is_watched),
@@ -44,35 +41,26 @@ def upsert_film(conn: sqlite3.Connection, film: Film) -> Film:
         int(film.is_liked),
         film.user_rating,
         film.watched_date,
-        film.tmdb_id,
         json.dumps(film.genres),
         film.director,
         json.dumps(film.cast),
         film.country,
         film.runtime_minutes,
-        film.last_refreshed_at or datetime.now(timezone.utc).isoformat(),
     )
-    if film.id is not None:
-        assignments = ", ".join(f"{c} = ?" for c in _QUOTED)
-        conn.execute(f"UPDATE films SET {assignments} WHERE id = ?", (*values, film.id))
-    else:
-        updates = ", ".join(f"{c} = excluded.{c}" for c in _QUOTED[1:])
-        (film.id,) = conn.execute(
-            f"""
-            INSERT INTO films ({", ".join(_QUOTED)}) VALUES ({", ".join("?" * len(_QUOTED))})
-            ON CONFLICT(letterboxd_uri) DO UPDATE SET {updates}
-            RETURNING id
-            """,
-            values,
-        ).fetchone()
+    updates = ", ".join(f"{c} = excluded.{c}" for c in _COLUMNS[1:])
+    conn.execute(
+        f"""
+        INSERT INTO films ({", ".join(_COLUMNS)}) VALUES ({", ".join("?" * len(_COLUMNS))})
+        ON CONFLICT(tmdb_id) DO UPDATE SET {updates}
+        """,
+        values,
+    )
     conn.commit()
     return film
 
 
-def find_by_tmdb_id(conn: sqlite3.Connection, tmdb_id: int) -> Film | None:
-    row = conn.execute(
-        "SELECT * FROM films WHERE tmdb_id = ? ORDER BY id LIMIT 1", (tmdb_id,)
-    ).fetchone()
+def find_film(conn: sqlite3.Connection, tmdb_id: int) -> Film | None:
+    row = conn.execute("SELECT * FROM films WHERE tmdb_id = ?", (tmdb_id,)).fetchone()
     return _row_to_film(row) if row else None
 
 
@@ -82,8 +70,7 @@ def count_films(conn: sqlite3.Connection) -> int:
 
 def _row_to_film(row: sqlite3.Row) -> Film:
     return Film(
-        id=row["id"],
-        letterboxd_uri=row["letterboxd_uri"],
+        tmdb_id=row["tmdb_id"],
         title=row["title"],
         year=row["year"],
         is_watched=bool(row["is_watched"]),
@@ -91,13 +78,11 @@ def _row_to_film(row: sqlite3.Row) -> Film:
         is_liked=bool(row["is_liked"]),
         user_rating=row["user_rating"],
         watched_date=row["watched_date"],
-        tmdb_id=row["tmdb_id"],
         genres=json.loads(row["genres"]) if row["genres"] else [],
         director=row["director"],
         cast=json.loads(row["cast"]) if row["cast"] else [],
         country=row["country"],
         runtime_minutes=row["runtime_minutes"],
-        last_refreshed_at=row["last_refreshed_at"],
     )
 
 

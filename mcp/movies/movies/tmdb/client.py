@@ -23,10 +23,6 @@ class TmdbClient:
             params["year"] = year
         return self._get("/search/movie", params).get("results") or []
 
-    def search_movie(self, title: str, year: int | None = None) -> dict[str, Any] | None:
-        results = self.search_movies(title, year)
-        return results[0] if results else None
-
     def get_movie_details(self, tmdb_id: int) -> dict[str, Any]:
         return self._get(f"/movie/{tmdb_id}")
 

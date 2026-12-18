@@ -68,4 +68,4 @@ services.bright-registry.settings.mcp.movies = {
 };
 ```
 
-The library lives at `/var/lib/bright-registry/.movies/movies.db` (the agents' `HOME` is the state directory). To seed it from Letterboxd, put the export zip there as `letterboxd-*.zip` and ask the assistant to import it.
+The library lives at `/var/lib/bright-registry/.movies/movies.db` (the agents' `HOME` is the state directory).
