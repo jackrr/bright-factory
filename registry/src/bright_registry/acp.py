@@ -45,6 +45,8 @@ from bright_registry.harness import Turn, message_text
 
 log = logging.getLogger(__name__)
 
+CODE_MODE_TOOL = "execute"
+
 # The acp library's own span per JSON-RPC message is noise in the session's trace.
 acp.telemetry.TRACER = None
 
@@ -311,8 +313,8 @@ class _ToolSpans:
         if name := _tool_name(u):
             span.update_name(f"execute_tool {name}")
             span.set_attribute("gen_ai.tool.name", name)
-        if u.title:
-            span.set_attribute("bright.tool.title", u.title)
+        if title := _title(u):
+            span.set_attribute("bright.tool.title", title)
         if u.kind:
             span.set_attribute("bright.tool.kind", u.kind)
         if u.raw_input is not None:
@@ -337,7 +339,31 @@ class _ToolSpans:
 def _tool_name(u: ToolCallStart | ToolCallProgress) -> str | None:
     """claude-agent-acp names the tool in _meta; other agents only give a title."""
     meta = (u.field_meta or {}).get("claudeCode") or {}
-    return meta.get("toolName") or u.title
+    return meta.get("toolName") or _title(u)
+
+
+def _title(u: ToolCallStart | ToolCallProgress) -> str | None:
+    """opencode's code mode titles every call "execute": show its script, then the
+    tools the script called."""
+    if u.title != CODE_MODE_TOOL:
+        return u.title
+    output = u.raw_output if isinstance(u.raw_output, dict) else {}
+    if calls := (output.get("metadata") or {}).get("toolCalls"):
+        return ", ".join(_code_mode_call(c) for c in calls)
+    code = (u.raw_input or {}).get("code") if isinstance(u.raw_input, dict) else None
+    lines = [line.strip() for line in (code or "").splitlines() if line.strip()]
+    return _clip(lines[0]) if lines else u.title
+
+
+def _code_mode_call(call: dict[str, Any]) -> str:
+    title = call.get("tool", "?")
+    if args := call.get("input"):
+        title += " " + _clip(_json(args))
+    return title + (" (failed)" if call.get("status") == "error" else "")
+
+
+def _clip(text: str, limit: int = 80) -> str:
+    return text if len(text) <= limit else text[: limit - 1] + "…"
 
 
 def _json(value: Any) -> str:
@@ -379,7 +405,7 @@ def _action(tool_call: ToolCallUpdate) -> str:
 
 def _tool_call_event(session_id: str, u: ToolCallStart | ToolCallProgress) -> ToolCallEvent:
     fields = {
-        "title": u.title,
+        "title": _title(u),
         "kind": u.kind,
         "status": u.status and u.status.replace("_", "-"),
         "paths": u.locations and [loc.path for loc in u.locations],

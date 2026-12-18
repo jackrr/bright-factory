@@ -110,6 +110,36 @@ class EchoAgent:
             texts = " ".join(
                 e.value for s in self.mcp[session_id] for e in getattr(s, "env", []) if e.name == name
             )
+        if texts == "code mode":
+            code = "return await movies.search({query: 'Werwulf'})"
+            update = dict(session_update="tool_call_update", tool_call_id="t4", title="execute")
+            await self.conn.session_update(
+                session_id,
+                ToolCallStart(
+                    session_update="tool_call",
+                    tool_call_id="t4",
+                    title="execute",
+                    kind="other",
+                    status="pending",
+                    raw_input={"code": code},
+                ),
+            )
+            await self.conn.session_update(
+                session_id,
+                ToolCallProgress(
+                    **update,
+                    status="completed",
+                    raw_output={
+                        "output": "[]",
+                        "metadata": {
+                            "toolCalls": [
+                                {"tool": "movies.search", "status": "completed", "input": {"query": "Werwulf"}},
+                                {"tool": "movies.add", "status": "error"},
+                            ]
+                        },
+                    },
+                ),
+            )
         if texts.startswith("read "):
             path = texts.removeprefix("read ")
             await self.conn.session_update(

@@ -83,6 +83,22 @@ async def test_streams_tool_calls():
     assert all(e.message.parts[0].root.type == "text" for e in registry.transcript(s.id))
 
 
+async def test_a_code_mode_tool_call_is_titled_by_the_tools_its_script_called():
+    registry = Registry(Store(), {"echo": echo_harness()})
+    s = registry.create_session(ME, harness="echo")
+    with registry.bus.subscribe() as live:
+        registry.send(ME, s.id, [TextPart(type="text", text="code mode")])
+        await registry.idle()
+        calls = []
+        while len(calls) < 2:
+            if isinstance(event := await anext(live), ToolCallEvent):
+                calls.append(event.model_dump(exclude_unset=True))
+    await registry.shutdown()
+
+    assert calls[0]["title"] == "return await movies.search({query: 'Werwulf'})"
+    assert calls[1]["title"] == 'movies.search {"query": "Werwulf"}, movies.add (failed)'
+
+
 async def test_asks_me_to_approve_a_permission_request():
     registry = Registry(Store(), {"echo": echo_harness()})
     s = registry.create_session(ME, harness="echo")
