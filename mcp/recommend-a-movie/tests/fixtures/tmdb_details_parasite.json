@@ -1,0 +1,13 @@
+{
+  "id": 496243,
+  "title": "Parasite",
+  "runtime": 132,
+  "genres": [
+    {"id": 53, "name": "Thriller"},
+    {"id": 18, "name": "Drama"},
+    {"id": 35, "name": "Comedy"}
+  ],
+  "production_countries": [
+    {"iso_3166_1": "KR", "name": "South Korea"}
+  ]
+}
