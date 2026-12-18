@@ -85,6 +85,7 @@ def main(argv: list[str] | None = None) -> None:
             create_app(web_root=config.load().web_root),
             host=os.environ.get("BRIGHT_REGISTRY_HOST", "127.0.0.1"),
             port=int(os.environ.get("BRIGHT_REGISTRY_PORT", "8100")),
+            timeout_graceful_shutdown=5,
         )
         return
 
