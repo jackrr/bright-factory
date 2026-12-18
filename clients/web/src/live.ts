@@ -13,6 +13,12 @@ export type ToolCall = Omit<ToolCallEvent, "type" | "session_id">;
 /** What the agent is doing in the current turn: streamed text and tool calls, in order. */
 export type Segment = { kind: "text"; text: string } | { kind: "tool"; id: string };
 
+/** A finished turn's tool calls, shown after the message with seq afterSeq (0: before all). */
+export interface ToolLog {
+  afterSeq: number;
+  ids: string[];
+}
+
 /** One session's view: its transcript, its tree, and the turn in progress. */
 export interface Live {
   sessionId: string;
@@ -20,6 +26,7 @@ export interface Live {
   sessions: Record<string, Session>;
   turn: Segment[];
   toolCalls: Record<string, ToolCall>;
+  toolLogs: ToolLog[];
   readSeq: number;
 }
 
@@ -30,6 +37,7 @@ export function initial(c: Conversation): Live {
     sessions: Object.fromEntries([c.session, ...c.tree].map((s) => [s.id, s])),
     turn: [],
     toolCalls: {},
+    toolLogs: [],
     readSeq: c.read_seq,
   };
 }
@@ -43,12 +51,13 @@ export function apply(live: Live, e: StreamEvent): Live {
         return { ...live, messages };
       }
       const finished = e.message.role === "agent" && e.message.parts.some((p) => p.type === "text");
-      return { ...live, messages: [...live.messages, e], turn: finished ? [] : live.turn };
+      const ended = finished ? endTurn(live) : live;
+      return { ...ended, messages: [...live.messages, e] };
     }
     case "session": {
       const sessions = { ...live.sessions, [e.session.id]: e.session };
       const ended = e.session.id === live.sessionId && e.session.status !== "working";
-      return { ...live, sessions, turn: ended ? [] : live.turn };
+      return { ...(ended ? endTurn(live) : live), sessions };
     }
     case "text-delta": {
       const last = live.turn.at(-1);
@@ -71,6 +80,13 @@ export function apply(live: Live, e: StreamEvent): Live {
     case "read":
       return e.seq > live.readSeq ? { ...live, readSeq: e.seq } : live;
   }
+}
+
+/** Clears the turn, keeping its tool calls in toolLogs. */
+function endTurn(live: Live): Live {
+  const ids = live.turn.flatMap((s) => (s.kind === "tool" ? [s.id] : []));
+  const toolLogs = ids.length ? [...live.toolLogs, { afterSeq: lastSeq(live), ids }] : live.toolLogs;
+  return { ...live, turn: [], toolLogs };
 }
 
 export function lastSeq(live: Live): number {

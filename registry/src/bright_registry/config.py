@@ -18,6 +18,7 @@ class NtfyConfig:
 class TracingConfig:
     endpoint: str
     project: str = "bright-factory"
+    ui_url: str | None = None
 
 
 @dataclass
@@ -49,6 +50,7 @@ def load(env: dict[str, str] = os.environ) -> Config:
     [tracing]
     endpoint = "http://127.0.0.1:6007/v1/traces"  # OTLP/HTTP, e.g. Phoenix
     project = "bright-factory"  # the Phoenix project; this is the default
+    ui_url = "http://phoenix.example:6006"  # the Phoenix UI, which clients link session traces to
 
     [ntfy]
     url = "https://ntfy.example/bright"  # the topic

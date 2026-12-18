@@ -4,6 +4,8 @@ Browser chat client (TypeScript, Svelte 5, Vite), a thin client on the [chat API
 
 - **Inbox** (`/`): top-level conversations by attention, `needs-me` first, with unread marks. Follows `GET /stream` and refetches on change. Start a conversation from the composer.
 - **Conversation** (`/sessions/<id>`): replays the transcript, then streams live: text deltas and tool calls while a turn runs, then the finished message. Renders links, files, artifacts, questions (answer in place), approvals (approve or deny) and status parts. Marks the session read while it is on screen.
+- **Tool calls**: when a turn ends, its streamed tool calls stay in the timeline as a collapsed "N tool calls" section before the reply. They live only in this browser tab: they aren't stored, so a reload or a later visit doesn't show them.
+- **Trace**: with `[tracing] ui_url` set in the registry config, the header links the session's trace in Phoenix.
 - **Session tree**: the header's "N sessions" lists the tree; tap a session to attach to it. Back goes to the parent.
 
 Push notifications open `<web_url>/sessions/<id>`, which lands on the conversation.

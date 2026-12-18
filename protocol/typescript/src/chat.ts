@@ -120,6 +120,18 @@ export interface Harnesses {
   default: string | null;
 }
 /**
+ * Where clients link a session's trace.
+ *
+ * This interface was referenced by `Chat`'s JSON-Schema
+ * via the `definition` "Tracing".
+ */
+export interface Tracing {
+  /**
+   * The Phoenix UI's base URL. A session's trace is at <ui_url>/redirects/traces/<trace_id>. Null when none is configured.
+   */
+  ui_url: string | null;
+}
+/**
  * Starts a top-level session, optionally with a first message.
  *
  * This interface was referenced by `Chat`'s JSON-Schema

@@ -52,7 +52,7 @@ button {
 }
 button:disabled { opacity: 0.5; cursor: default; }
 button.secondary { background: var(--border); color: var(--text); }
-button.link { background: none; color: var(--accent); padding: 0.25rem 0.5rem; font-weight: 500; }
+button.link, a.link { background: none; color: var(--accent); padding: 0.25rem 0.5rem; font-weight: 500; }
 button.link.danger { color: var(--failed); }
 
 input, textarea {
@@ -214,6 +214,9 @@ code { font-size: 0.85em; }
 .tool-kind { font-weight: 700; color: var(--muted); }
 .tool-in-progress .tool-kind, .tool-pending .tool-kind { color: var(--working); }
 .tool-failed .tool-kind { color: var(--failed); }
+
+.tool-log { display: flex; flex-direction: column; gap: 0.3rem; align-self: flex-start; font-size: 0.85rem; color: var(--muted); }
+.tool-log summary { cursor: pointer; }
 
 .note {
   margin: 0;

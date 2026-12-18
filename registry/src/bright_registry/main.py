@@ -15,7 +15,11 @@ from bright_registry.registry import Registry
 from bright_registry.store import Store
 
 
-def create_app(registry: Registry | None = None, web_root: Path | None = None) -> FastAPI:
+def create_app(
+    registry: Registry | None = None,
+    web_root: Path | None = None,
+    trace_ui_url: str | None = None,
+) -> FastAPI:
     """Without a registry, builds one from the config and owns its store. With
     web_root, serves the browser client at /."""
 
@@ -27,6 +31,7 @@ def create_app(registry: Registry | None = None, web_root: Path | None = None) -
             cfg = config.load()
             if cfg.tracing:
                 tracer_provider = tracing.setup(cfg.tracing.endpoint, cfg.tracing.project)
+                app.state.trace_ui_url = cfg.tracing.ui_url
             store = Store(cfg.db)
             reg = Registry(store, cfg.harnesses, cfg.default_harness)
             if cfg.ntfy:
@@ -55,6 +60,7 @@ def create_app(registry: Registry | None = None, web_root: Path | None = None) -
         docs_url="/api/v1/docs",
         redoc_url=None,
     )
+    app.state.trace_ui_url = trace_ui_url
     app.get("/healthz")(healthz)
     chat_api.mount(app)
     mcp, endpoint = sessions_mcp.create(lambda: app.state.registry)

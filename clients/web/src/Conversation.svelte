@@ -19,6 +19,7 @@
   let showTree = $state(false);
   let note = $state<string | null>(null);
   let archived = $state(false);
+  let traceUi = $state<string | null>(null);
   let scroller = $state<HTMLElement>();
   let pinned = true;
 
@@ -56,6 +57,10 @@
       })
       .catch(fail);
     return () => ctl.abort();
+  });
+
+  $effect(() => {
+    api.tracing().then((t) => (traceUi = t.ui_url), () => {});
   });
 
   const seq = $derived(live ? lastSeq(live) : 0);
@@ -110,6 +115,17 @@
   }
 </script>
 
+{#snippet toolLogs(afterSeq: number)}
+  {#each live?.toolLogs.filter((l) => l.afterSeq === afterSeq) ?? [] as log (log.ids[0])}
+    <details class="tool-log">
+      <summary>{log.ids.length} tool call{log.ids.length === 1 ? "" : "s"}</summary>
+      {#each log.ids as callId (callId)}
+        <ToolCall call={live?.toolCalls[callId]} />
+      {/each}
+    </details>
+  {/each}
+{/snippet}
+
 {#if error}
   <div class="view">
     <header class="bar">
@@ -136,6 +152,14 @@
       <span class="chip chip-{session.status}">{session.status}</span>
       {#if active}
         <button class="link danger" onclick={halt}>Halt</button>
+      {/if}
+      {#if traceUi && session.trace_id}
+        <a
+          class="link"
+          href="{traceUi}/redirects/traces/{session.trace_id}"
+          target="_blank"
+          rel="noopener noreferrer">Trace</a
+        >
       {/if}
       <button class="link" onclick={toggleArchived}>{archived ? "Unarchive" : "Archive"}</button>
       {#if nodes.length > 1}
@@ -168,6 +192,7 @@
         pinned = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
       }}
     >
+      {@render toolLogs(0)}
       {#each live.messages as { seq, message: m } (seq)}
         {@const mine = m.role === "user" && !m.sender_id}
         {@const fromOther = m.sender_id && m.sender_id !== m.session_id ? m.sender_id : undefined}
@@ -184,6 +209,7 @@
             {new Date(m.created_at).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}
           </time>
         </div>
+        {@render toolLogs(seq)}
       {/each}
 
       {#if live.turn.length > 0}

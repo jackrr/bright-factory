@@ -9,6 +9,7 @@ import type {
   Session,
   StartRequest,
   StreamEvent,
+  Tracing,
   Transcript,
 } from "@bright-factory/protocol";
 import { SseParser } from "./sse.ts";
@@ -49,6 +50,10 @@ export class Api {
 
   harnesses(): Promise<Harnesses> {
     return this.request("GET", "/harnesses");
+  }
+
+  tracing(): Promise<Tracing> {
+    return this.request("GET", "/tracing");
   }
 
   start(req: StartRequest): Promise<Session> {

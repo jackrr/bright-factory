@@ -72,6 +72,19 @@
         }
       }
     },
+    "Tracing": {
+      "title": "Tracing",
+      "description": "Where clients link a session's trace.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["ui_url"],
+      "properties": {
+        "ui_url": {
+          "type": ["string", "null"],
+          "description": "The Phoenix UI's base URL. A session's trace is at <ui_url>/redirects/traces/<trace_id>. Null when none is configured."
+        }
+      }
+    },
     "StartRequest": {
       "title": "StartRequest",
       "description": "Starts a top-level session, optionally with a first message.",

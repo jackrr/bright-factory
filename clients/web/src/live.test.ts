@@ -71,6 +71,29 @@ test("deltas and tool calls build the turn until the agent's reply arrives", () 
   assert.equal(live.toolCalls.t1.title, "Read x");
 });
 
+test("a finished turn's tool calls are kept after the message before its reply", () => {
+  let live = run(
+    initial(conversation(session("a"))),
+    message(1, "user", [text("go")]),
+    { type: "tool-call", session_id: "a", tool_call_id: "t1", title: "Read x" },
+    { type: "text-delta", session_id: "a", text: "Done." },
+    { type: "tool-call", session_id: "a", tool_call_id: "t2", title: "Read y" },
+    message(2, "agent", [text("Done.")]),
+  );
+  assert.deepEqual(live.toolLogs, [{ afterSeq: 1, ids: ["t1", "t2"] }]);
+
+  live = run(
+    live,
+    { type: "tool-call", session_id: "a", tool_call_id: "t3", title: "Run z" },
+    { type: "session", session: session("a", { status: "idle" }) },
+  );
+  assert.deepEqual(live.turn, []);
+  assert.deepEqual(live.toolLogs.at(-1), { afterSeq: 2, ids: ["t3"] });
+
+  live = apply(live, { type: "session", session: session("a", { status: "idle" }) });
+  assert.equal(live.toolLogs.length, 2);
+});
+
 test("an approval is open until decided or the turn ends", () => {
   const ask = message(1, "agent", [{ type: "approval", approval_id: "p", action: "rm" }]);
   let live = run(initial(conversation(session("a", { status: "needs-me" }))), ask);

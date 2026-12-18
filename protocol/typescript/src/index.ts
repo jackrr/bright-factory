@@ -16,6 +16,7 @@ export type {
   StreamEvent,
   TextDeltaEvent,
   ToolCallEvent,
+  Tracing,
   Transcript,
 } from "./chat.ts";
 export type { Answered, Asked, Sent } from "./sessions.ts";
