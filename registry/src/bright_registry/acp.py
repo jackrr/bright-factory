@@ -12,6 +12,7 @@ from acp.schema import (
     AgentMessageChunk,
     AllowedOutcome,
     DeniedOutcome,
+    EnvVariable,
     HttpHeader,
     HttpMcpServer,
     Implementation,
@@ -175,6 +176,13 @@ class AcpHarness:
 
     def _mcp_servers(self, turn: Turn) -> list[HttpMcpServer | McpServerStdio]:
         servers: list[HttpMcpServer | McpServerStdio] = list(self.mcp_servers)
+        if traceparent := _traceparent(turn.session):
+            servers = [
+                s.model_copy(
+                    update={"env": [*s.env, EnvVariable(name="TRACEPARENT", value=traceparent)]}
+                )
+                for s in servers
+            ]
         if self.sessions_mcp_url:
             token = turn.issue_token()
             servers.append(
@@ -241,11 +249,15 @@ def _json(value: Any) -> str:
     return value if isinstance(value, str) else json.dumps(value, default=str)
 
 
+def _traceparent(session: Session) -> str | None:
+    return tracing.traceparent(tracing.session_root(session.trace_id))
+
+
 def _trace_env(env: dict[str, str], session: Session) -> dict[str, str]:
     """Hands the session's trace to the agent process, so the model gateway files its
     spans under the session's root: TRACEPARENT for agents that read it, and the header
     itself for Claude Code's requests."""
-    traceparent = tracing.traceparent(tracing.session_root(session.trace_id))
+    traceparent = _traceparent(session)
     if traceparent is None:
         return env
     headers = env.get("ANTHROPIC_CUSTOM_HEADERS")

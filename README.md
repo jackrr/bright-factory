@@ -61,6 +61,8 @@ With `[tracing]` in the registry config (`endpoint`, an OTLP/HTTP traces URL suc
 
 Agent processes get the session root as `TRACEPARENT`, and as a `traceparent` header in `ANTHROPIC_CUSTOM_HEADERS` for Claude Code, so the model gateway can file its spans in the session's trace. For opencode, set the header in its provider config: `"options": { "headers": { "traceparent": "{env:TRACEPARENT}" } }`.
 
+Stdio MCP servers (`[mcp.<name>]`) also get the session root as `TRACEPARENT`, and, with `[tracing]`, the standard `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT`, `OTEL_SERVICE_NAME` and `OTEL_RESOURCE_ATTRIBUTES`. The movies server exports the MCP SDK's `tools/call` spans under it, so each of its tool calls shows up in the session's trace beside the registry's `execute_tool` span for the same call.
+
 The chat API (the registry's client protocol) is documented in [`protocol/README.md`](protocol/README.md).
 
 ### Movies MCP server

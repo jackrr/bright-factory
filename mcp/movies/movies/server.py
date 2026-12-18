@@ -2,7 +2,7 @@ import sqlite3
 
 from mcp.server.mcpserver import MCPServer
 
-from movies import tools
+from movies import tools, tracing
 from movies.config import load_config
 from movies.storage.db import connect
 from movies.storage.repository import Film, search_films
@@ -128,6 +128,7 @@ def mark_watched(
 
 
 def main() -> None:
+    tracing.setup()
     mcp.run()
 
 

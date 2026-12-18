@@ -47,6 +47,11 @@ class EchoAgent:
             texts = r.outcome.option_id if isinstance(r.outcome, AllowedOutcome) else "cancelled"
         if texts.startswith("env "):
             texts = os.environ.get(texts.removeprefix("env "), "")
+        if texts.startswith("mcp-env "):
+            name = texts.removeprefix("mcp-env ")
+            texts = " ".join(
+                e.value for s in self.mcp[session_id] for e in getattr(s, "env", []) if e.name == name
+            )
         if texts.startswith("read "):
             path = texts.removeprefix("read ")
             await self.conn.session_update(

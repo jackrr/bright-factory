@@ -54,7 +54,8 @@ def load(env: dict[str, str] = os.environ) -> Config:
     url = "https://ntfy.example/bright"  # the topic
     token_file = "/run/secrets/ntfy-token"  # default: $CREDENTIALS_DIRECTORY/ntfy-token
 
-    [mcp.movies]  # stdio MCP servers given to every harness's agents
+    [mcp.movies]  # stdio MCP servers given to every harness's agents; with [tracing],
+                  # they get OTEL_* exporter variables and the session's TRACEPARENT
     command = "movies"
     args = []
     env = { }
@@ -64,7 +65,10 @@ def load(env: dict[str, str] = os.environ) -> Config:
     raw = tomllib.loads(Path(path).read_text()) if path else {}
     state_dir = Path(env.get("STATE_DIRECTORY", "."))
     mcp_url = raw.get("sessions_mcp_url")
-    mcp_servers = [_mcp_server(name, m, env) for name, m in raw.get("mcp", {}).items()]
+    tracing = TracingConfig(**raw["tracing"]) if "tracing" in raw else None
+    mcp_servers = [
+        _mcp_server(name, m, env, tracing) for name, m in raw.get("mcp", {}).items()
+    ]
     harnesses = {
         name: AcpHarness(
             command=h["command"],
@@ -84,14 +88,22 @@ def load(env: dict[str, str] = os.environ) -> Config:
         harnesses=harnesses,
         default_harness=default,
         ntfy=_ntfy(raw["ntfy"], env) if "ntfy" in raw else None,
-        tracing=TracingConfig(**raw["tracing"]) if "tracing" in raw else None,
+        tracing=tracing,
         web_url=raw.get("web_url"),
         web_root=Path(raw["web_root"]) if "web_root" in raw else None,
     )
 
 
-def _mcp_server(name: str, raw: dict, env: dict[str, str]) -> McpServerStdio:
+def _mcp_server(
+    name: str, raw: dict, env: dict[str, str], tracing: TracingConfig | None
+) -> McpServerStdio:
     variables = {**raw.get("env", {}), **{k: env[k] for k in raw.get("pass_env", []) if k in env}}
+    if tracing:
+        variables |= {
+            "OTEL_EXPORTER_OTLP_TRACES_ENDPOINT": tracing.endpoint,
+            "OTEL_SERVICE_NAME": name,
+            "OTEL_RESOURCE_ATTRIBUTES": f"openinference.project.name={tracing.project}",
+        }
     return McpServerStdio(
         name=name,
         command=raw["command"],

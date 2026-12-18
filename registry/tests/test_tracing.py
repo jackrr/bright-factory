@@ -1,4 +1,5 @@
 import pytest
+from acp.schema import McpServerStdio
 from bright_protocol import TextPart
 from conftest import idle
 from opentelemetry.trace import format_span_id, format_trace_id
@@ -106,6 +107,19 @@ async def test_acp_tool_calls_are_spans_under_the_turn(spans):
     assert tool.parent.span_id == turn.context.span_id
     assert tool.attributes["gen_ai.tool.call.id"] == "t2"
     assert tool.attributes["bright.tool.kind"] == "read"
+
+    root = format_span_id(tracing.root_span_id(s.trace_id))
+    assert replies(registry, s.id)[-1].endswith(f"00-{s.trace_id}-{root}-01")
+
+
+@pytest.mark.anyio
+async def test_stdio_mcp_servers_get_the_session_trace():
+    harness = echo_harness()
+    harness.mcp_servers = [McpServerStdio(name="movies", command="movies", args=[], env=[])]
+    registry = Registry(Store(), {"echo": harness})
+    s = registry.create_session(ME, harness="echo", task=[text("mcp-env TRACEPARENT")])
+    await registry.idle()
+    await registry.shutdown()
 
     root = format_span_id(tracing.root_span_id(s.trace_id))
     assert replies(registry, s.id)[-1].endswith(f"00-{s.trace_id}-{root}-01")

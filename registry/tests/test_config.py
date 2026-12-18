@@ -57,3 +57,25 @@ pass_env = ["TMDB_API_KEY", "UNSET"]
             "MOVIES_DB_PATH": "/srv/movies.db",
             "TMDB_API_KEY": "k",
         }
+
+
+def test_tracing_is_handed_to_mcp_servers(tmp_path):
+    cfg = load(
+        tmp_path,
+        HARNESSES
+        + """
+[tracing]
+endpoint = "http://phoenix/v1/traces"
+
+[mcp.movies]
+command = "movies"
+""",
+    )
+
+    assert cfg.tracing == config.TracingConfig(endpoint="http://phoenix/v1/traces")
+    [server] = cfg.harnesses["other"].mcp_servers
+    assert {e.name: e.value for e in server.env} == {
+        "OTEL_EXPORTER_OTLP_TRACES_ENDPOINT": "http://phoenix/v1/traces",
+        "OTEL_SERVICE_NAME": "movies",
+        "OTEL_RESOURCE_ATTRIBUTES": "openinference.project.name=bright-factory",
+    }
