@@ -97,16 +97,19 @@ class AcpHarness:
     cwd: str = field(default_factory=os.getcwd)
     env: Mapping[str, str] = field(default_factory=dict)
     sessions_mcp_url: str | None = None
-    mcp_servers: Sequence[McpServerStdio] = ()
+    mcp_servers: Sequence[HttpMcpServer | McpServerStdio] = ()
+    instructions: str | None = None
     _agents: dict[str, _Agent] = field(default_factory=dict, init=False)
 
     async def run_turn(self, turn: Turn) -> None:
         agent = self._agents.get(turn.session.id)
+        fresh = False
         replay: list[Message] = []
         if agent is None:
             agent, resumed = await self._start(turn)
             self._agents[turn.session.id] = agent
             if not resumed:
+                fresh = True
                 replay = turn.history()
         tool_spans = _ToolSpans(context.get_current())
         try:
@@ -120,7 +123,8 @@ class AcpHarness:
             agent.client.on_tool_call = on_tool_call
             agent.client.request_approval = turn.request_approval
             await agent.conn.prompt(
-                session_id=agent.acp_session_id, prompt=_blocks(replay, turn.prompt)
+                session_id=agent.acp_session_id,
+                prompt=_blocks(self.instructions if fresh else None, replay, turn.prompt),
             )
         except BaseException:
             await self.close(turn.session.id)
@@ -185,6 +189,8 @@ class AcpHarness:
                 s.model_copy(
                     update={"env": [*s.env, EnvVariable(name="TRACEPARENT", value=traceparent)]}
                 )
+                if isinstance(s, McpServerStdio)
+                else s
                 for s in servers
             ]
         if self.sessions_mcp_url:
@@ -297,8 +303,12 @@ def _tool_call_event(session_id: str, u: ToolCallStart | ToolCallProgress) -> To
     )
 
 
-def _blocks(replay: list[Message], prompt: list[Message]) -> list[TextContentBlock]:
+def _blocks(
+    instructions: str | None, replay: list[Message], prompt: list[Message]
+) -> list[TextContentBlock]:
     blocks = []
+    if instructions:
+        blocks.append(TextContentBlock(type="text", text=instructions))
     if replay:
         transcript = "\n\n".join(f"[{m.role.root}] {message_text(m)}" for m in replay)
         blocks.append(

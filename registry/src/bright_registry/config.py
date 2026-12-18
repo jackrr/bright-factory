@@ -3,7 +3,7 @@ import tomllib
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from acp.schema import EnvVariable, McpServerStdio
+from acp.schema import EnvVariable, HttpHeader, HttpMcpServer, McpServerStdio
 
 from bright_registry.acp import AcpHarness
 
@@ -54,12 +54,18 @@ def load(env: dict[str, str] = os.environ) -> Config:
     url = "https://ntfy.example/bright"  # the topic
     token_file = "/run/secrets/ntfy-token"  # default: $CREDENTIALS_DIRECTORY/ntfy-token
 
+    instructions = "..."  # given to every harness's agents at the start of each agent session
+
     [mcp.movies]  # stdio MCP servers given to every harness's agents; with [tracing],
                   # they get OTEL_* exporter variables and the session's TRACEPARENT
     command = "movies"
     args = []
     env = { }
     pass_env = ["TMDB_API_KEY"]  # copied from the registry's environment
+
+    [mcp.graphiti]  # an HTTP MCP server, given to every harness's agents too
+    url = "http://127.0.0.1:8000/mcp"
+    headers = { }
     """
     path = env.get("BRIGHT_REGISTRY_CONFIG")
     raw = tomllib.loads(Path(path).read_text()) if path else {}
@@ -77,6 +83,7 @@ def load(env: dict[str, str] = os.environ) -> Config:
             env=h.get("env", {}),
             sessions_mcp_url=h.get("sessions_mcp_url", mcp_url),
             mcp_servers=mcp_servers,
+            instructions=raw.get("instructions"),
         )
         for name, h in raw.get("harness", {}).items()
     }
@@ -96,7 +103,14 @@ def load(env: dict[str, str] = os.environ) -> Config:
 
 def _mcp_server(
     name: str, raw: dict, env: dict[str, str], tracing: TracingConfig | None
-) -> McpServerStdio:
+) -> HttpMcpServer | McpServerStdio:
+    if "url" in raw:
+        return HttpMcpServer(
+            type="http",
+            name=name,
+            url=raw["url"],
+            headers=[HttpHeader(name=k, value=v) for k, v in raw.get("headers", {}).items()],
+        )
     variables = {**raw.get("env", {}), **{k: env[k] for k in raw.get("pass_env", []) if k in env}}
     if tracing:
         variables |= {

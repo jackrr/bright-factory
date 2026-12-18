@@ -1,5 +1,5 @@
 import pytest
-from acp.schema import McpServerStdio
+from acp.schema import HttpMcpServer, McpServerStdio
 from bright_protocol import TextPart
 from conftest import idle
 from opentelemetry.trace import format_span_id, format_trace_id
@@ -115,7 +115,10 @@ async def test_acp_tool_calls_are_spans_under_the_turn(spans):
 @pytest.mark.anyio
 async def test_stdio_mcp_servers_get_the_session_trace():
     harness = echo_harness()
-    harness.mcp_servers = [McpServerStdio(name="movies", command="movies", args=[], env=[])]
+    harness.mcp_servers = [
+        McpServerStdio(name="movies", command="movies", args=[], env=[]),
+        HttpMcpServer(type="http", name="graphiti", url="http://graphiti/mcp", headers=[]),
+    ]
     registry = Registry(Store(), {"echo": harness})
     s = registry.create_session(ME, harness="echo", task=[text("mcp-env TRACEPARENT")])
     await registry.idle()

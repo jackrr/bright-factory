@@ -59,6 +59,29 @@ pass_env = ["TMDB_API_KEY", "UNSET"]
         }
 
 
+def test_http_mcp_servers_and_instructions_are_given_to_every_harness(tmp_path):
+    cfg = load(
+        tmp_path,
+        'instructions = "Recall first."\n'
+        + HARNESSES
+        + """
+[tracing]
+endpoint = "http://phoenix/v1/traces"
+
+[mcp.graphiti]
+url = "http://127.0.0.1:8000/mcp"
+headers = { Authorization = "Bearer t" }
+""",
+    )
+
+    for harness in cfg.harnesses.values():
+        assert harness.instructions == "Recall first."
+        [server] = harness.mcp_servers
+        assert server.name == "graphiti"
+        assert server.url == "http://127.0.0.1:8000/mcp"
+        assert {h.name: h.value for h in server.headers} == {"Authorization": "Bearer t"}
+
+
 def test_tracing_is_handed_to_mcp_servers(tmp_path):
     cfg = load(
         tmp_path,

@@ -2,7 +2,7 @@ import sys
 from pathlib import Path
 
 import pytest
-from acp.schema import McpServerStdio
+from acp.schema import HttpMcpServer, McpServerStdio
 from bright_protocol import MessageEvent, TextPart, ToolCallEvent
 
 from bright_registry.acp import AcpHarness
@@ -127,3 +127,40 @@ async def test_gives_the_agent_configured_mcp_servers():
     await registry.shutdown()
 
     assert replies(registry, s.id) == ["[movies:movies,sessions:Bearer ] hi"]
+
+
+async def test_gives_the_agent_configured_http_mcp_servers():
+    harness = echo_harness()
+    harness.mcp_servers = [
+        HttpMcpServer(type="http", name="graphiti", url="http://graphiti/mcp", headers=[])
+    ]
+    registry = Registry(Store(), {"echo": harness})
+    s = registry.create_session(ME, harness="echo", task=[TextPart(type="text", text="hi")])
+    await registry.idle()
+    await registry.shutdown()
+
+    assert replies(registry, s.id) == ["[graphiti:http://graphiti/mcp,sessions:Bearer ] hi"]
+
+
+async def test_instructions_open_each_agent_session(tmp_path):
+    db = tmp_path / "registry.db"
+    harness = echo_harness()
+    harness.instructions = "Recall first."
+    registry = Registry(Store(db), {"echo": harness})
+    s = registry.create_session(ME, harness="echo", task=[TextPart(type="text", text="hi")])
+    await registry.idle()
+    registry.send(ME, s.id, [TextPart(type="text", text="again")])
+    await registry.idle()
+    await registry.shutdown()
+
+    restarted_harness = echo_harness()
+    restarted_harness.instructions = "Recall first."
+    restarted = Registry(Store(db), {"echo": restarted_harness})
+    restarted.send(ME, s.id, [TextPart(type="text", text="after restart")])
+    await restarted.idle()
+    await restarted.shutdown()
+
+    first, second, third = replies(restarted, s.id)
+    assert first == "[sessions:Bearer ] Recall first. / hi"
+    assert second == "[sessions:Bearer ] again"
+    assert third.startswith("[sessions:Bearer ] Recall first. / Transcript of this session")

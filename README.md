@@ -9,6 +9,7 @@ One repo for the Bright Factory orchestrator, its protocol, agents, tools and cl
 | `protocol/` | The contract: chat API, message parts, sessions-tool schemas. JSON Schema in `protocol/schemas/` is the source of truth; Python and TypeScript types are generated from it. |
 | `registry/` | Sessions, mailboxes, routing, ACP client, sessions MCP server, chat API server and notifier. One deployable; the chat API is the registry's client-facing side, kept as its own module. |
 | `agents/assistant/` | The Deep Agents assistant and its ACP adapter. |
+| `agents/memory.md` | The memory write policy agents are given, for the Graphiti MCP server. |
 | `mcp/` | MCP servers: movies (watchlist and recommendations); jellyfin and linear-triage to come. |
 | `sandboxes/` | The sandbox launcher and the manifest format. Per-app `devcontainer.json` files stay in each app's repo; manifests point at them. |
 | `clients/tui/` | Terminal chat client. |
@@ -77,3 +78,16 @@ services.bright-registry.settings.mcp.movies = {
 ```
 
 The library lives at `/var/lib/bright-registry/.movies/movies.db` (the agents' `HOME` is the state directory).
+
+### Memory (Graphiti)
+
+Graphiti runs outside this repo as its own HTTP MCP server. An `[mcp.<name>]` with `url` (and optional `headers`) instead of `command` gives agents an HTTP MCP server. Agents decide what to remember, following [`agents/memory.md`](agents/memory.md); the registry's top-level `instructions` opens every new agent session with it:
+
+```nix
+services.bright-registry.settings = {
+  mcp.graphiti.url = "http://127.0.0.1:8000/mcp";
+  instructions = builtins.readFile "${bright-factory}/agents/memory.md";
+};
+```
+
+`instructions` are sent as the first block of the first prompt of each agent session, before any replayed transcript; a session resumed with `session/load` already has them.
