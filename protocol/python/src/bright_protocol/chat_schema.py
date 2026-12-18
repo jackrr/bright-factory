@@ -118,6 +118,10 @@ class Conversation(BaseModel):
             description="The session's transcript has a message not sent by me after read_seq."
         ),
     ]
+    archived: Annotated[
+        bool,
+        Field(description='I archived the conversation, so the inbox leaves it out.'),
+    ]
 
 
 class Inbox(BaseModel):

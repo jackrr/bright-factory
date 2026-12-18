@@ -43,8 +43,8 @@ export class Api {
     this.base = base;
   }
 
-  inbox(): Promise<Inbox> {
-    return this.request("GET", "/inbox");
+  inbox(archived = false): Promise<Inbox> {
+    return this.request("GET", `/inbox${archived ? "?archived=true" : ""}`);
   }
 
   harnesses(): Promise<Harnesses> {
@@ -76,6 +76,14 @@ export class Api {
 
   read(id: string, seq: number): Promise<void> {
     return this.request("POST", `/sessions/${id}/read`, { seq });
+  }
+
+  halt(id: string): Promise<void> {
+    return this.request("POST", `/sessions/${id}/halt`);
+  }
+
+  archive(id: string, archived: boolean): Promise<void> {
+    return this.request(archived ? "POST" : "DELETE", `/sessions/${id}/archive`);
   }
 
   /** Follows an SSE endpoint until aborted, reconnecting from the last message seq. */

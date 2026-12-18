@@ -359,3 +359,59 @@ def test_device_cli(tmp_path, monkeypatch, capsys):
     assert Store(db).token_device(token) is None
     with pytest.raises(SystemExit):
         main(["revoke-device", "phone"])
+
+
+def test_halt_stops_the_tree_and_denies_pending_approvals(client, registry, harness):
+    decisions = []
+    stopped = {}
+
+    async def runs(turn):
+        stopped[turn.session.id] = asyncio.Event()
+        await stopped[turn.session.id].wait()
+        turn.emit([text("halted")])
+
+    async def asks(turn):
+        decisions.append(await turn.request_approval("rm", None))
+
+    async def cancel(session_id):
+        harness.cancelled.append(session_id)
+        if e := stopped.get(session_id):
+            e.set()
+
+    harness.cancel = cancel
+    top = client.post("/api/v1/sessions", json={}).json()["id"]
+    harness.behavior[top] = runs
+    child = on_loop(client, registry.create_session, top, harness="fake")
+    harness.behavior[child.id] = asks
+    client.post(f"/api/v1/sessions/{top}/messages", json=say("go"))
+    on_loop(client, registry.send, top, child.id, [text("do it")])
+    on_loop(client, asyncio.sleep, 0)
+    assert client.get(f"/api/v1/sessions/{child.id}").json()["session"]["status"] == "needs-me"
+
+    assert client.post(f"/api/v1/sessions/{top}/halt").status_code == 204
+    idle(client, registry)
+
+    assert sorted(harness.cancelled) == sorted([top, child.id])
+    assert decisions == [False]
+    assert texts(client, top)[-1] == "halted"
+    assert client.get(f"/api/v1/sessions/{top}").json()["session"]["status"] == "idle"
+    assert client.post("/api/v1/sessions/nope/halt").status_code == 404
+
+
+def test_archive_leaves_a_conversation_out_of_the_inbox(client, registry):
+    def ids(path):
+        return [c["session"]["id"] for c in client.get(path).json()["conversations"]]
+
+    kept = client.post("/api/v1/sessions", json={}).json()["id"]
+    gone = client.post("/api/v1/sessions", json={}).json()["id"]
+    child = on_loop(client, registry.create_session, gone, harness="fake")
+
+    assert client.post(f"/api/v1/sessions/{child.id}/archive").status_code == 204
+    assert ids("/api/v1/inbox") == [kept]
+    assert ids("/api/v1/inbox?archived=true") == [gone]
+    assert client.get(f"/api/v1/sessions/{gone}").json()["archived"] is True
+    assert client.get(f"/api/v1/sessions/{kept}").json()["archived"] is False
+
+    assert client.delete(f"/api/v1/sessions/{gone}/archive").status_code == 204
+    assert sorted(ids("/api/v1/inbox")) == sorted([kept, gone])
+    assert ids("/api/v1/inbox?archived=true") == []

@@ -72,6 +72,10 @@ export interface Conversation {
    * The session's transcript has a message not sent by me after read_seq.
    */
   unread: boolean;
+  /**
+   * I archived the conversation, so the inbox leaves it out.
+   */
+  archived: boolean;
 }
 /**
  * A registry session record. Sessions form a tree through parent_id.

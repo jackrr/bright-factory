@@ -102,6 +102,22 @@ async def test_asks_me_to_approve_a_permission_request():
     await registry.shutdown()
 
 
+async def test_halt_cancels_the_agent_turn():
+    registry = Registry(Store(), {"echo": echo_harness()})
+    s = registry.create_session(ME, harness="echo")
+    with registry.bus.subscribe() as live:
+        registry.send(ME, s.id, [TextPart(type="text", text="wait")])
+        async for event in live:
+            if getattr(event, "text", None) == "partial":
+                break
+    await registry.halt(s.id)
+    await registry.idle()
+
+    assert replies(registry, s.id) == ["partial"]
+    assert registry.session(s.id).status.root == "idle"
+    await registry.shutdown()
+
+
 async def test_gives_the_agent_configured_mcp_servers():
     harness = echo_harness()
     harness.mcp_servers = [McpServerStdio(name="movies", command="movies", args=[], env=[])]

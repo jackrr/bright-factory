@@ -17,6 +17,7 @@
   let connected = $state(true);
   let harnesses = $state<string[]>([]);
   let harness = $state<string | undefined>();
+  let archived = $state(false);
 
   $effect(() => {
     api.harnesses().then(
@@ -30,10 +31,12 @@
   const requested = new Set<string>();
 
   $effect(() => {
+    const showArchived = archived;
+    conversations = null;
     const ctl = new AbortController();
     let timer: ReturnType<typeof setTimeout> | undefined;
     const load = () =>
-      api.inbox().then(
+      api.inbox(showArchived).then(
         (inbox) => {
           if (!ctl.signal.aborted) conversations = inbox.conversations;
         },
@@ -100,8 +103,11 @@
 
 <div class="view">
   <header class="bar">
-    <h1>Inbox</h1>
+    <h1>{archived ? "Archived" : "Inbox"}</h1>
     {#if !connected}<span class="offline">reconnecting…</span>{/if}
+    <button class="link" onclick={() => (archived = !archived)}>
+      {archived ? "Inbox" : "Archived"}
+    </button>
     <button class="link" onclick={ctx.signOut}>Sign out</button>
   </header>
   <main class="scroll">
@@ -109,7 +115,7 @@
     {#if conversations === null}
       <p class="muted pad">Loading…</p>
     {:else if conversations.length === 0}
-      <p class="muted pad">No conversations yet.</p>
+      <p class="muted pad">{archived ? "Nothing archived." : "No conversations yet."}</p>
     {:else}
       <ul class="inbox">
         {#each conversations as c (c.session.id)}
