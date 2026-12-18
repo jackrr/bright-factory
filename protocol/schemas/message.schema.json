@@ -90,7 +90,7 @@
     },
     "QuestionPart": {
       "title": "QuestionPart",
-      "description": "A question from a child session to its parent.",
+      "description": "A question from a child session to its parent, or from a session to me mid-turn.",
       "type": "object",
       "additionalProperties": false,
       "required": ["type", "question_id", "session_id", "text"],
@@ -99,9 +99,14 @@
         "question_id": { "type": "string" },
         "session_id": {
           "type": "string",
-          "description": "The child session that asked."
+          "description": "The session that asked."
         },
-        "text": { "type": "string" }
+        "text": { "type": "string" },
+        "options": {
+          "type": "array",
+          "items": { "type": "string" },
+          "description": "Suggested answers. Any text is still a valid answer."
+        }
       }
     },
     "AnswerPart": {

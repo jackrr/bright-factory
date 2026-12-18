@@ -14,6 +14,23 @@
   let busy = $state(false);
   let error = $state<string | null>(null);
 
+  async function answer(sessionId: string, questionId: string, text: string) {
+    await api.send(sessionId, [{ type: "text", text }], questionId);
+    answered = true;
+  }
+
+  async function pick(sessionId: string, questionId: string, option: string) {
+    busy = true;
+    error = null;
+    try {
+      await answer(sessionId, questionId, option);
+    } catch (err) {
+      error = err instanceof Error ? err.message : String(err);
+    } finally {
+      busy = false;
+    }
+  }
+
   async function decide(approvalId: string, decision: "approved" | "denied") {
     busy = true;
     error = null;
@@ -65,13 +82,20 @@
     </span>
     <p class="text">{q.text}</p>
     {#if !answered && questionOpen(live, q)}
+      {#if q.options?.length}
+        <div class="actions options">
+          {#each q.options as option (option)}
+            <button class="secondary" disabled={busy} onclick={() => pick(q.session_id, q.question_id, option)}
+              >{option}</button
+            >
+          {/each}
+        </div>
+      {/if}
       <Composer
-        placeholder="Answer"
-        onSend={async (text) => {
-          await api.send(q.session_id, [{ type: "text", text }], q.question_id);
-          answered = true;
-        }}
+        placeholder={q.options?.length ? "Or answer in your own words" : "Answer"}
+        onSend={(text) => answer(q.session_id, q.question_id, text)}
       />
+      {#if error}<p class="error">{error}</p>{/if}
     {/if}
   </div>
 {:else if part.type === "answer"}

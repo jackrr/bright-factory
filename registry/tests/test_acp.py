@@ -1,3 +1,5 @@
+import asyncio
+import json
 import sys
 from pathlib import Path
 
@@ -98,6 +100,58 @@ async def test_asks_me_to_approve_a_permission_request():
     await registry.idle()
 
     assert replies(registry, s.id)[-1] == "[sessions:Bearer ] no"
+    assert registry.session(s.id).status.root == "idle"
+    await registry.shutdown()
+
+
+async def asked(registry: Registry, session_id: str, text: str):
+    with registry.bus.subscribe() as live:
+        registry.send(ME, session_id, [TextPart(type="text", text=text)])
+        async with asyncio.timeout(10):
+            async for event in live:
+                parts = getattr(event, "message", None) and event.message.parts
+                if parts and parts[0].root.type == "question":
+                    return parts[0].root
+
+
+@pytest.mark.parametrize(
+    ("answer", "content"),
+    [
+        ("werwulf", {"film": "id-Werwulf"}),
+        ("Something else", {"film_custom": "Something else"}),
+    ],
+)
+async def test_an_agent_question_form_asks_me_mid_turn(answer, content):
+    registry = Registry(Store(), {"echo": echo_harness()})
+    s = registry.create_session(ME, harness="echo")
+    q = await asked(registry, s.id, "pick Werwulf,Werewolves")
+    assert q.text == "Which film?\n\nWhich film should I add?"
+    assert q.options == ["Werwulf", "Werewolves"]
+    assert registry.session(s.id).status.root == "needs-me"
+
+    registry.answer(ME, q.question_id, answer)
+    await registry.idle()
+
+    assert json.loads(replies(registry, s.id)[-1].split("] ", 1)[1]) == {
+        "action": "accept",
+        "content": content,
+    }
+    [_, question, answered, _] = [e.message for e in registry.transcript(s.id)]
+    assert question.parts[0].root.type == "question"
+    assert answered.parts[0].root.text == answer
+    assert registry.session(s.id).status.root == "idle"
+    await registry.shutdown()
+
+
+async def test_halt_drops_an_unanswered_agent_question():
+    registry = Registry(Store(), {"echo": echo_harness()})
+    s = registry.create_session(ME, harness="echo")
+    q = await asked(registry, s.id, "pick Werwulf")
+    await registry.halt(s.id)
+    await registry.idle()
+
+    assert replies(registry, s.id)[-1].endswith('{"action": "cancel", "content": null}')
+    assert registry.store.get_question(q.question_id) is None
     assert registry.session(s.id).status.root == "idle"
     await registry.shutdown()
 

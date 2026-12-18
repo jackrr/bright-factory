@@ -1,17 +1,30 @@
 import json
 import logging
 import os
+import shutil
+import tempfile
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from contextlib import AsyncExitStack
 from dataclasses import dataclass, field
 from typing import Any
 
+import acp.telemetry
 from acp import PROTOCOL_VERSION, RequestPermissionResponse, spawn_agent_process
 from acp.client.connection import ClientSideConnection
 from acp.schema import (
+    AcceptElicitationResponse,
     AgentMessageChunk,
     AllowedOutcome,
+    CancelElicitationResponse,
+    ClientCapabilities,
+    CreateElicitationResponse,
+    DeclineElicitationResponse,
     DeniedOutcome,
+    ElicitationCapabilities,
+    ElicitationFormCapabilities,
+    ElicitationFormRequestMode,
+    ElicitationFormSessionMode,
+    ElicitationMode,
     EnvVariable,
     HttpHeader,
     HttpMcpServer,
@@ -24,13 +37,20 @@ from acp.schema import (
     ToolCallUpdate,
 )
 from bright_protocol import Message, Session, TextPart, ToolCallEvent
-from opentelemetry import context
+from opentelemetry import context, trace
 from opentelemetry.trace import Span, StatusCode
 
-from bright_registry import tracing
+from bright_registry import elicitation, tracing
 from bright_registry.harness import Turn, message_text
 
 log = logging.getLogger(__name__)
+
+# The acp library's own span per JSON-RPC message is noise in the session's trace.
+acp.telemetry.TRACER = None
+
+CAPABILITIES = ClientCapabilities(
+    elicitation=ElicitationCapabilities(form=ElicitationFormCapabilities())
+)
 
 
 class _Client:
@@ -42,6 +62,7 @@ class _Client:
         self.on_chunk: Callable[[str], None] = lambda text: None
         self.on_tool_call: Callable[[ToolCallStart | ToolCallProgress], None] = lambda u: None
         self.request_approval: Callable[[str, str | None], Awaitable[bool]] = _deny
+        self.ask: Callable[[str, list[str]], Awaitable[str | None]] = _unanswered
 
     async def session_update(self, session_id: str, update: Any, **kwargs: Any) -> None:
         if not self.collecting:
@@ -70,9 +91,43 @@ class _Client:
         )
         return RequestPermissionResponse(outcome=outcome)
 
+    async def create_elicitation(
+        self, message: str, mode: ElicitationMode, **kwargs: Any
+    ) -> CreateElicitationResponse:
+        if not isinstance(mode, ElicitationFormSessionMode | ElicitationFormRequestMode):
+            return DeclineElicitationResponse(action="decline")
+        schema = mode.requested_schema.model_dump(mode="json", by_alias=True, exclude_none=True)
+        content = await elicitation.ask(message, schema, self.ask)
+        if content is None:
+            return CancelElicitationResponse(action="cancel")
+        return AcceptElicitationResponse(action="accept", content=content)
+
     def take_reply(self) -> str:
         reply, self.chunks = "".join(self.chunks), []
         return reply
+
+
+class _TraceFile:
+    """Where stdio MCP servers read the span to file their next request under, as a
+    traceparent: the open tool call, else the turn, else the session's root. Their
+    TRACEPARENT is fixed when they start; this follows the agent's work."""
+
+    ENV = "BRIGHT_TRACEPARENT_FILE"
+
+    def __init__(self, root: str):
+        self.root = root
+        self.dir = tempfile.mkdtemp(prefix="bright-trace-")
+        self.path = os.path.join(self.dir, "traceparent")
+        self.point(root)
+
+    def point(self, traceparent: str | None) -> None:
+        tmp = self.path + ".tmp"
+        with open(tmp, "w") as f:
+            f.write(traceparent or self.root)
+        os.replace(tmp, self.path)
+
+    def close(self) -> None:
+        shutil.rmtree(self.dir, ignore_errors=True)
 
 
 @dataclass
@@ -81,6 +136,7 @@ class _Agent:
     conn: ClientSideConnection
     client: _Client
     acp_session_id: str
+    trace_file: _TraceFile | None
 
 
 @dataclass
@@ -111,7 +167,9 @@ class AcpHarness:
             if not resumed:
                 fresh = True
                 replay = turn.history()
-        tool_spans = _ToolSpans(context.get_current())
+        trace_file = agent.trace_file
+        on_span = (lambda ctx: trace_file.point(tracing.traceparent(ctx))) if trace_file else None
+        tool_spans = _ToolSpans(context.get_current(), on_span)
         try:
             agent.client.take_reply()
             agent.client.on_chunk = turn.emit_delta
@@ -122,6 +180,7 @@ class AcpHarness:
 
             agent.client.on_tool_call = on_tool_call
             agent.client.request_approval = turn.request_approval
+            agent.client.ask = turn.ask
             await agent.conn.prompt(
                 session_id=agent.acp_session_id,
                 prompt=_blocks(self.instructions if fresh else None, replay, turn.prompt),
@@ -131,7 +190,10 @@ class AcpHarness:
             raise
         finally:
             agent.client.on_tool_call = lambda u: None
+            agent.client.ask = _unanswered
             tool_spans.end_all()
+            if trace_file:
+                trace_file.point(None)
         if reply := agent.client.take_reply():
             turn.emit([TextPart(type="text", text=reply)])
 
@@ -150,6 +212,10 @@ class AcpHarness:
     async def _start(self, turn: Turn) -> tuple[_Agent, bool]:
         stack = AsyncExitStack()
         client = _Client()
+        trace_file = None
+        if traceparent := _traceparent(turn.session):
+            trace_file = _TraceFile(traceparent)
+            stack.callback(trace_file.close)
         try:
             conn, _ = await stack.enter_async_context(
                 spawn_agent_process(
@@ -158,13 +224,15 @@ class AcpHarness:
                     *self.args,
                     env=_trace_env({**os.environ, **self.env}, turn.session),
                     cwd=self.cwd,
+                    use_unstable_protocol=True,
                 )
             )
             init = await conn.initialize(
                 protocol_version=PROTOCOL_VERSION,
+                client_capabilities=CAPABILITIES,
                 client_info=Implementation(name="bright-registry", version="0.1.0"),
             )
-            mcp_servers = self._mcp_servers(turn)
+            mcp_servers = self._mcp_servers(turn, trace_file)
             caps = init.agent_capabilities
             if turn.agent_session_id and caps and caps.load_session:
                 client.collecting = False
@@ -174,21 +242,25 @@ class AcpHarness:
                     mcp_servers=mcp_servers,
                 )
                 client.collecting = True
-                return _Agent(stack, conn, client, turn.agent_session_id), True
+                return _Agent(stack, conn, client, turn.agent_session_id, trace_file), True
             new = await conn.new_session(cwd=self.cwd, mcp_servers=mcp_servers)
             turn.set_agent_session_id(new.session_id)
-            return _Agent(stack, conn, client, new.session_id), False
+            return _Agent(stack, conn, client, new.session_id, trace_file), False
         except BaseException:
             await stack.aclose()
             raise
 
-    def _mcp_servers(self, turn: Turn) -> list[HttpMcpServer | McpServerStdio]:
+    def _mcp_servers(
+        self, turn: Turn, trace_file: _TraceFile | None
+    ) -> list[HttpMcpServer | McpServerStdio]:
         servers: list[HttpMcpServer | McpServerStdio] = list(self.mcp_servers)
-        if traceparent := _traceparent(turn.session):
+        if trace_file:
+            trace_env = [
+                EnvVariable(name="TRACEPARENT", value=trace_file.root),
+                EnvVariable(name=_TraceFile.ENV, value=trace_file.path),
+            ]
             servers = [
-                s.model_copy(
-                    update={"env": [*s.env, EnvVariable(name="TRACEPARENT", value=traceparent)]}
-                )
+                s.model_copy(update={"env": [*s.env, *trace_env]})
                 if isinstance(s, McpServerStdio)
                 else s
                 for s in servers
@@ -206,11 +278,22 @@ class AcpHarness:
 
 
 class _ToolSpans:
-    """An execute_tool span for each tool call the agent reports during a turn."""
+    """An execute_tool span for each tool call the agent reports during a turn.
+    on_span hears of the innermost one open, or the turn's, whenever that changes."""
 
-    def __init__(self, parent: context.Context):
+    def __init__(
+        self,
+        parent: context.Context,
+        on_span: Callable[[context.Context], None] | None = None,
+    ):
         self.parent = parent
         self.open: dict[str, Span] = {}
+        self.on_span = on_span or (lambda ctx: None)
+        self.on_span(parent)
+
+    def _moved(self) -> None:
+        spans = list(self.open.values())
+        self.on_span(trace.set_span_in_context(spans[-1], self.parent) if spans else self.parent)
 
     def update(self, u: ToolCallStart | ToolCallProgress) -> None:
         span = self.open.get(u.tool_call_id)
@@ -224,6 +307,7 @@ class _ToolSpans:
                     "openinference.span.kind": "TOOL",
                 },
             )
+            self._moved()
         if name := _tool_name(u):
             span.update_name(f"execute_tool {name}")
             span.set_attribute("gen_ai.tool.name", name)
@@ -242,6 +326,7 @@ class _ToolSpans:
                 span.set_status(StatusCode.ERROR)
             span.end()
             del self.open[u.tool_call_id]
+            self._moved()
 
     def end_all(self) -> None:
         for span in self.open.values():
@@ -282,6 +367,10 @@ def _trace_env(env: dict[str, str], session: Session) -> dict[str, str]:
 
 async def _deny(action: str, tool_call_id: str | None) -> bool:
     return False
+
+
+async def _unanswered(text: str, options: list[str]) -> None:
+    return None
 
 
 def _action(tool_call: ToolCallUpdate) -> str:
