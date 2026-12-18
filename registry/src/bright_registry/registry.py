@@ -265,6 +265,24 @@ class Registry:
             ReadEvent(type="read", session_id=session_id, seq=self.store.read_seq(session_id))
         )
 
+    async def halt(self, session_id: str) -> None:
+        """Stops the running turn of the session and of every session under it. Each
+        agent ends its turn early, keeping what it said so far, and its pending
+        approvals are denied."""
+        for s in self.tree(session_id):
+            if not self.busy(s.id):
+                continue
+            await self.harnesses[s.harness].cancel(s.id)
+            for approval_id, a in list(self._approvals.items()):
+                if a.session_id == s.id and not a.decision.done():
+                    self.decide(s.id, approval_id, "denied")
+
+    def archive(self, session_id: str, archived: bool = True) -> None:
+        """Archives the conversation the session is in, leaving it out of the inbox."""
+        root = self.root(session_id)
+        self.store.set_archived(root.id, archived)
+        self.bus.publish(SessionEvent(type="session", session=root))
+
     def close(self, caller: str | None, session_id: str, status: str = "done") -> None:
         if status not in CLOSED:
             raise RegistryError(f"cannot close a session as {status!r}")

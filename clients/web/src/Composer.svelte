@@ -41,7 +41,7 @@
       {placeholder}
       bind:value={text}
       onkeydown={(e) => {
-        if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) submit();
+        if (e.key === "Enter" && !e.shiftKey && !e.isComposing) submit(e);
       }}
     ></textarea>
     <button type="submit" disabled={busy || !text.trim()}>Send</button>

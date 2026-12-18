@@ -17,7 +17,8 @@ CREATE TABLE IF NOT EXISTS sessions (
   trace_id TEXT,
   status TEXT NOT NULL,
   created_at TEXT NOT NULL,
-  agent_session_id TEXT
+  agent_session_id TEXT,
+  archived INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS sessions_parent ON sessions(parent_id);
 
@@ -104,6 +105,11 @@ class Store:
         self.db.execute("PRAGMA foreign_keys = ON")
         self.db.execute("PRAGMA journal_mode = WAL")
         self.db.executescript(SCHEMA)
+        columns = {r["name"] for r in self.db.execute("PRAGMA table_info(sessions)")}
+        if "archived" not in columns:
+            self.db.execute(
+                "ALTER TABLE sessions ADD COLUMN archived INTEGER NOT NULL DEFAULT 0"
+            )
 
     def close(self) -> None:
         self.db.close()
@@ -270,11 +276,24 @@ class Store:
             (answer, now().isoformat(), question_id),
         )
 
-    def roots(self) -> list[Session]:
+    def roots(self, archived: bool = False) -> list[Session]:
         rows = self.db.execute(
-            f"SELECT {SESSION_COLUMNS} FROM sessions WHERE parent_id IS NULL ORDER BY created_at"
+            f"SELECT {SESSION_COLUMNS} FROM sessions WHERE parent_id IS NULL AND archived = ? "
+            "ORDER BY created_at",
+            (archived,),
         )
         return [_session(r) for r in rows]
+
+    def archived(self, session_id: str) -> bool:
+        row = self.db.execute(
+            "SELECT archived FROM sessions WHERE id = ?", (session_id,)
+        ).fetchone()
+        return bool(row and row[0])
+
+    def set_archived(self, session_id: str, archived: bool) -> None:
+        self.db.execute(
+            "UPDATE sessions SET archived = ? WHERE id = ?", (archived, session_id)
+        )
 
     def last_seq(self, session_ids: list[str]) -> int | None:
         marks = ",".join("?" * len(session_ids))

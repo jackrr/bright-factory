@@ -16,7 +16,15 @@ function session(id: string, over: Partial<Session> = {}): Session {
 }
 
 function conversation(root: Session, tree: Session[] = []): Conversation {
-  return { session: root, tree, attention: "working", last_seq: null, read_seq: 0, unread: false };
+  return {
+    session: root,
+    tree,
+    attention: "working",
+    last_seq: null,
+    read_seq: 0,
+    unread: false,
+    archived: false,
+  };
 }
 
 function message(seq: number, role: Message["role"], parts: Part[], sid = "a"): StreamEvent {

@@ -119,6 +119,10 @@ class AcpHarness:
         if reply := agent.client.take_reply():
             turn.emit([TextPart(type="text", text=reply)])
 
+    async def cancel(self, session_id: str) -> None:
+        if agent := self._agents.get(session_id):
+            await agent.conn.cancel(session_id=agent.acp_session_id)
+
     async def close(self, session_id: str) -> None:
         if agent := self._agents.pop(session_id, None):
             await agent.stack.aclose()

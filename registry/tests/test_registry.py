@@ -15,6 +15,7 @@ class FakeHarness:
         self.turns: list[Turn] = []
         self.behavior = {}
         self.closed: list[str] = []
+        self.cancelled: list[str] = []
 
     async def run_turn(self, turn: Turn) -> None:
         self.turns.append(turn)
@@ -22,6 +23,9 @@ class FakeHarness:
             await fn(turn)
         else:
             turn.emit([text("ok")])
+
+    async def cancel(self, session_id: str) -> None:
+        self.cancelled.append(session_id)
 
     async def close(self, session_id: str) -> None:
         self.closed.append(session_id)

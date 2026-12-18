@@ -19,6 +19,7 @@ class EchoAgent:
     def on_connect(self, conn: Any) -> None:
         self.conn = conn
         self.mcp: dict[str, Any] = {}
+        self.cancelled = asyncio.Event()
 
     async def initialize(self, protocol_version: int, **kwargs: Any) -> InitializeResponse:
         return InitializeResponse(protocol_version=protocol_version)
@@ -34,6 +35,16 @@ class EchoAgent:
             for s in self.mcp[session_id]
         )
         texts = " / ".join(b.text for b in prompt)
+        if texts == "wait":
+            await self.conn.session_update(
+                session_id,
+                AgentMessageChunk(
+                    session_update="agent_message_chunk",
+                    content=TextContentBlock(type="text", text="partial"),
+                ),
+            )
+            await self.cancelled.wait()
+            return PromptResponse(stop_reason="cancelled")
         if texts.startswith("may I "):
             r = await self.conn.request_permission(
                 session_id=session_id,
@@ -71,6 +82,9 @@ class EchoAgent:
             ),
         )
         return PromptResponse(stop_reason="end_turn")
+
+    async def cancel(self, session_id: str, **kwargs: Any) -> None:
+        self.cancelled.set()
 
 
 if __name__ == "__main__":

@@ -4,6 +4,7 @@
   import { useApi } from "./context.ts";
   import { apply, initial, lastSeq, tree, type Live } from "./live.ts";
   import PartView from "./Part.svelte";
+  import { navigate } from "./router.svelte.ts";
   import ToolCall from "./ToolCall.svelte";
   import { shortId } from "./ui.ts";
 
@@ -17,6 +18,7 @@
   let connected = $state(true);
   let showTree = $state(false);
   let note = $state<string | null>(null);
+  let archived = $state(false);
   let scroller = $state<HTMLElement>();
   let pinned = true;
 
@@ -29,6 +31,7 @@
     const refresh = () =>
       api.conversation(id).then((c) => {
         if (ctl.signal.aborted) return;
+        archived = c.archived;
         const fresh = initial(c);
         live = live
           ? { ...live, sessions: fresh.sessions, readSeq: Math.max(live.readSeq, fresh.readSeq) }
@@ -81,6 +84,25 @@
   const session = $derived(live?.sessions[id]);
   const nodes = $derived(live ? tree(live) : []);
 
+  const ACTIVE = new Set(["working", "needs-me", "waiting-on-parent"]);
+  const active = $derived(nodes.some((n) => ACTIVE.has(n.session.status)));
+
+  function act(fn: () => Promise<unknown>) {
+    fn().catch((err) => {
+      if (err instanceof Unauthorized) ctx.signOut();
+      else note = err instanceof Error ? err.message : String(err);
+    });
+  }
+
+  const halt = () => act(() => api.halt(id));
+
+  const toggleArchived = () =>
+    act(async () => {
+      await api.archive(id, !archived);
+      archived = !archived;
+      if (archived) navigate("/");
+    });
+
   async function send(text: string) {
     const r = await api.send(id, [{ type: "text", text }]);
     note = r.queued ? "Queued: it goes in when the current turn ends." : null;
@@ -112,6 +134,10 @@
       </div>
       {#if !connected}<span class="offline">reconnecting…</span>{/if}
       <span class="chip chip-{session.status}">{session.status}</span>
+      {#if active}
+        <button class="link danger" onclick={halt}>Halt</button>
+      {/if}
+      <button class="link" onclick={toggleArchived}>{archived ? "Unarchive" : "Archive"}</button>
       {#if nodes.length > 1}
         <button class="link" onclick={() => (showTree = !showTree)} aria-expanded={showTree}>
           {nodes.length} sessions

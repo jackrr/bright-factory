@@ -15,7 +15,7 @@
       "description": "A session and the tree under it. In the inbox, session is a top-level session.",
       "type": "object",
       "additionalProperties": false,
-      "required": ["session", "tree", "attention", "last_seq", "read_seq", "unread"],
+      "required": ["session", "tree", "attention", "last_seq", "read_seq", "unread", "archived"],
       "properties": {
         "session": { "$ref": "session.schema.json" },
         "tree": {
@@ -35,6 +35,10 @@
         "unread": {
           "type": "boolean",
           "description": "The session's transcript has a message not sent by me after read_seq."
+        },
+        "archived": {
+          "type": "boolean",
+          "description": "I archived the conversation, so the inbox leaves it out."
         }
       }
     },

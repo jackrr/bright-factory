@@ -76,8 +76,8 @@ def _handler(status: int):
 
 
 @router.get("/inbox", **EXCLUDE_UNSET)
-async def inbox(registry: Reg) -> Inbox:
-    conversations = [conversation(registry, s) for s in registry.store.roots()]
+async def inbox(registry: Reg, archived: bool = False) -> Inbox:
+    conversations = [conversation(registry, s) for s in registry.store.roots(archived)]
     conversations.sort(
         key=lambda c: (ATTENTION.index(c.attention.root), -(c.last_seq or 0))
     )
@@ -167,6 +167,24 @@ async def mark_read(session_id: str, req: ReadRequest, registry: Reg) -> Respons
     return Response(status_code=204)
 
 
+@router.post("/sessions/{session_id}/halt", status_code=204)
+async def halt(session_id: str, registry: Reg) -> Response:
+    await registry.halt(session_id)
+    return Response(status_code=204)
+
+
+@router.post("/sessions/{session_id}/archive", status_code=204)
+async def archive(session_id: str, registry: Reg) -> Response:
+    registry.archive(session_id)
+    return Response(status_code=204)
+
+
+@router.delete("/sessions/{session_id}/archive", status_code=204)
+async def unarchive(session_id: str, registry: Reg) -> Response:
+    registry.archive(session_id, archived=False)
+    return Response(status_code=204)
+
+
 def conversation(registry: Registry, session: Session) -> Conversation:
     tree = registry.store.descendants(session.id)
     read = registry.store.read_seq(session.id)
@@ -177,6 +195,7 @@ def conversation(registry: Registry, session: Session) -> Conversation:
         last_seq=registry.store.last_seq([session.id, *(s.id for s in tree)]),
         read_seq=read,
         unread=(registry.store.last_seq_not_from_me(session.id) or 0) > read,
+        archived=registry.store.archived(registry.root(session.id).id),
     )
 
 

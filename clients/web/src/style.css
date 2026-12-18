@@ -53,6 +53,7 @@ button {
 button:disabled { opacity: 0.5; cursor: default; }
 button.secondary { background: var(--border); color: var(--text); }
 button.link { background: none; color: var(--accent); padding: 0.25rem 0.5rem; font-weight: 500; }
+button.link.danger { color: var(--failed); }
 
 input, textarea {
   font: inherit;
