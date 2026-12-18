@@ -1,3 +1,4 @@
+import json
 import logging
 import os
 from collections.abc import Awaitable, Callable, Mapping, Sequence
@@ -21,8 +22,11 @@ from acp.schema import (
     ToolCallStart,
     ToolCallUpdate,
 )
-from bright_protocol import Message, TextPart, ToolCallEvent
+from bright_protocol import Message, Session, TextPart, ToolCallEvent
+from opentelemetry import context
+from opentelemetry.trace import Span, StatusCode
 
+from bright_registry import tracing
 from bright_registry.harness import Turn, message_text
 
 log = logging.getLogger(__name__)
@@ -103,12 +107,16 @@ class AcpHarness:
             self._agents[turn.session.id] = agent
             if not resumed:
                 replay = turn.history()
+        tool_spans = _ToolSpans(context.get_current())
         try:
             agent.client.take_reply()
             agent.client.on_chunk = turn.emit_delta
-            agent.client.on_tool_call = lambda u: turn.emit_tool_call(
-                _tool_call_event(turn.session.id, u)
-            )
+
+            def on_tool_call(u: ToolCallStart | ToolCallProgress) -> None:
+                tool_spans.update(u)
+                turn.emit_tool_call(_tool_call_event(turn.session.id, u))
+
+            agent.client.on_tool_call = on_tool_call
             agent.client.request_approval = turn.request_approval
             await agent.conn.prompt(
                 session_id=agent.acp_session_id, prompt=_blocks(replay, turn.prompt)
@@ -116,6 +124,9 @@ class AcpHarness:
         except BaseException:
             await self.close(turn.session.id)
             raise
+        finally:
+            agent.client.on_tool_call = lambda u: None
+            tool_spans.end_all()
         if reply := agent.client.take_reply():
             turn.emit([TextPart(type="text", text=reply)])
 
@@ -136,7 +147,7 @@ class AcpHarness:
                     client,
                     self.command,
                     *self.args,
-                    env={**os.environ, **self.env},
+                    env=_trace_env({**os.environ, **self.env}, turn.session),
                     cwd=self.cwd,
                 )
             )
@@ -174,6 +185,77 @@ class AcpHarness:
                 )
             )
         return servers
+
+
+class _ToolSpans:
+    """An execute_tool span for each tool call the agent reports during a turn."""
+
+    def __init__(self, parent: context.Context):
+        self.parent = parent
+        self.open: dict[str, Span] = {}
+
+    def update(self, u: ToolCallStart | ToolCallProgress) -> None:
+        span = self.open.get(u.tool_call_id)
+        if span is None:
+            span = self.open[u.tool_call_id] = tracing.start(
+                "execute_tool",
+                self.parent,
+                attributes={
+                    "gen_ai.operation.name": "execute_tool",
+                    "gen_ai.tool.call.id": u.tool_call_id,
+                    "openinference.span.kind": "TOOL",
+                },
+            )
+        if name := _tool_name(u):
+            span.update_name(f"execute_tool {name}")
+            span.set_attribute("gen_ai.tool.name", name)
+        if u.title:
+            span.set_attribute("bright.tool.title", u.title)
+        if u.kind:
+            span.set_attribute("bright.tool.kind", u.kind)
+        if u.raw_input is not None:
+            span.set_attribute("gen_ai.tool.call.arguments", _json(u.raw_input))
+            span.set_attribute("input.value", _json(u.raw_input))
+        if u.raw_output is not None:
+            span.set_attribute("gen_ai.tool.call.result", _json(u.raw_output))
+            span.set_attribute("output.value", _json(u.raw_output))
+        if u.status in ("completed", "failed"):
+            if u.status == "failed":
+                span.set_status(StatusCode.ERROR)
+            span.end()
+            del self.open[u.tool_call_id]
+
+    def end_all(self) -> None:
+        for span in self.open.values():
+            span.end()
+        self.open.clear()
+
+
+def _tool_name(u: ToolCallStart | ToolCallProgress) -> str | None:
+    """claude-agent-acp names the tool in _meta; other agents only give a title."""
+    meta = (u.field_meta or {}).get("claudeCode") or {}
+    return meta.get("toolName") or u.title
+
+
+def _json(value: Any) -> str:
+    return value if isinstance(value, str) else json.dumps(value, default=str)
+
+
+def _trace_env(env: dict[str, str], session: Session) -> dict[str, str]:
+    """Hands the session's trace to the agent process, so the model gateway files its
+    spans under the session's root: TRACEPARENT for agents that read it, and the header
+    itself for Claude Code's requests."""
+    traceparent = tracing.traceparent(tracing.session_root(session.trace_id))
+    if traceparent is None:
+        return env
+    headers = env.get("ANTHROPIC_CUSTOM_HEADERS")
+    return {
+        **env,
+        "TRACEPARENT": traceparent,
+        "ANTHROPIC_CUSTOM_HEADERS": "\n".join(
+            h for h in (headers, f"traceparent: {traceparent}") if h
+        ),
+    }
 
 
 async def _deny(action: str, tool_call_id: str | None) -> bool:

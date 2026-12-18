@@ -55,6 +55,12 @@ nix flake check
 
 The flake exports `packages.x86_64-linux.registry`, `packages.x86_64-linux.movies` (the movies MCP server), `packages.x86_64-linux.web` (the browser client) and `nixosModules.default`, which defines `services.bright-registry` (`enable`, `host`, `port`; `webPackage`, the browser client served at `/`, default `packages.web`; default `127.0.0.1:8100`; `settings` for the registry's TOML config, e.g. the ACP harness commands and the ntfy topic, see `registry/src/bright_registry/config.py`; `ntfyTokenFile` for the topic's access token; `agentPackages`, put on the service's PATH for the harness commands and MCP servers, e.g. `pkgs.claude-agent-acp` and `packages.movies`; `environmentFile` for the agents' secrets, e.g. `CLAUDE_CODE_OAUTH_TOKEN`; `readWritePaths` for directories agents may write besides the state directory, which is also their `HOME` and default `cwd`). `firewallInterfaces` opens the port on the given interfaces; with `host = "0.0.0.0"` and `firewallInterfaces = [ "tailscale0" ]` the chat API is reachable over the tailnet. The module also installs a `bright-registry` admin command that runs the CLI as the service user, e.g. `sudo bright-registry add-device phone`. A host that imports the module deploys a new version by bumping this flake input.
 
+## Tracing
+
+With `[tracing]` in the registry config (`endpoint`, an OTLP/HTTP traces URL such as Phoenix's; `project`, the Phoenix project, default `bright-factory`), the registry sends OTel spans using the GenAI semantic conventions. Each session is one trace, whose id is the session's `trace_id`; its root is a `create_agent` span. Under it are `session woken` spans, one `invoke_agent` span per turn, an `execute_tool` span for each tool call the agent reports, the MCP SDK's `tools/call` spans for the sessions MCP server, and `question sent` / `question answered` spans. A child session's root and its `session woken` spans link back to the span in the parent's trace that spawned or messaged it.
+
+Agent processes get the session root as `TRACEPARENT`, and as a `traceparent` header in `ANTHROPIC_CUSTOM_HEADERS` for Claude Code, so the model gateway can file its spans in the session's trace. For opencode, set the header in its provider config: `"options": { "headers": { "traceparent": "{env:TRACEPARENT}" } }`.
+
 The chat API (the registry's client protocol) is documented in [`protocol/README.md`](protocol/README.md).
 
 ### Movies MCP server

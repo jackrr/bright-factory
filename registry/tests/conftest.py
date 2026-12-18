@@ -1,12 +1,27 @@
 import pytest
 from fastapi.testclient import TestClient
+from opentelemetry import trace
+from opentelemetry.sdk.trace.export import SimpleSpanProcessor
+from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
 from test_registry import FakeHarness
 
+from bright_registry import tracing
 from bright_registry.main import create_app
 from bright_registry.registry import Registry
 from bright_registry.store import Store
 
 TOKEN = "device-token"
+
+exporter = InMemorySpanExporter()
+provider = tracing.provider()
+provider.add_span_processor(SimpleSpanProcessor(exporter))
+trace.set_tracer_provider(provider)
+
+
+@pytest.fixture
+def spans():
+    exporter.clear()
+    return exporter
 
 
 @pytest.fixture

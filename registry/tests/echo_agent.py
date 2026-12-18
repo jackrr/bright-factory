@@ -1,4 +1,5 @@
 import asyncio
+import os
 import uuid
 from typing import Any
 
@@ -44,6 +45,8 @@ class EchoAgent:
                 ],
             )
             texts = r.outcome.option_id if isinstance(r.outcome, AllowedOutcome) else "cancelled"
+        if texts.startswith("env "):
+            texts = os.environ.get(texts.removeprefix("env "), "")
         if texts.startswith("read "):
             path = texts.removeprefix("read ")
             await self.conn.session_update(

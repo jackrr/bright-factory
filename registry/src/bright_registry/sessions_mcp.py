@@ -6,6 +6,7 @@ from mcp.server.mcpserver import Context, MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 from mcp.server.streamable_http_manager import StreamableHTTPASGIApp
 from mcp.server.transport_security import TransportSecuritySettings
+from opentelemetry import context
 from starlette.datastructures import Headers
 from starlette.responses import JSONResponse
 from starlette.types import ASGIApp, Receive, Scope, Send
@@ -106,7 +107,12 @@ class _Authenticated:
             await response(scope, receive, send)
             return
         scope.setdefault("state", {})["session_id"] = session_id
-        await self.app(scope, receive, send)
+        # The MCP SDK's own request spans then join the caller's trace.
+        token = context.attach(self.registry().trace_context(session_id))
+        try:
+            await self.app(scope, receive, send)
+        finally:
+            context.detach(token)
 
 
 def _caller(ctx: Context) -> str:

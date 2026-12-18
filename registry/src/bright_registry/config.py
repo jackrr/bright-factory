@@ -15,11 +15,18 @@ class NtfyConfig:
 
 
 @dataclass
+class TracingConfig:
+    endpoint: str
+    project: str = "bright-factory"
+
+
+@dataclass
 class Config:
     db: Path
     harnesses: dict[str, AcpHarness] = field(default_factory=dict)
     default_harness: str | None = None
     ntfy: NtfyConfig | None = None
+    tracing: TracingConfig | None = None
     web_url: str | None = None
     web_root: Path | None = None
 
@@ -38,6 +45,10 @@ def load(env: dict[str, str] = os.environ) -> Config:
     args = []
     cwd = "/srv/work"
     env = { }
+
+    [tracing]
+    endpoint = "http://127.0.0.1:6007/v1/traces"  # OTLP/HTTP, e.g. Phoenix
+    project = "bright-factory"  # the Phoenix project; this is the default
 
     [ntfy]
     url = "https://ntfy.example/bright"  # the topic
@@ -73,6 +84,7 @@ def load(env: dict[str, str] = os.environ) -> Config:
         harnesses=harnesses,
         default_harness=default,
         ntfy=_ntfy(raw["ntfy"], env) if "ntfy" in raw else None,
+        tracing=TracingConfig(**raw["tracing"]) if "tracing" in raw else None,
         web_url=raw.get("web_url"),
         web_root=Path(raw["web_root"]) if "web_root" in raw else None,
     )

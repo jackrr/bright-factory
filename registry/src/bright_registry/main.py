@@ -9,7 +9,7 @@ from pathlib import Path
 import uvicorn
 from fastapi import FastAPI
 
-from bright_registry import chat_api, config, sessions_mcp, web
+from bright_registry import chat_api, config, sessions_mcp, tracing, web
 from bright_registry.notifier import Notifier, Ntfy
 from bright_registry.registry import Registry
 from bright_registry.store import Store
@@ -21,10 +21,12 @@ def create_app(registry: Registry | None = None, web_root: Path | None = None) -
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
-        store = ntfy = notifier = None
+        store = ntfy = notifier = tracer_provider = None
         reg = registry
         if reg is None:
             cfg = config.load()
+            if cfg.tracing:
+                tracer_provider = tracing.setup(cfg.tracing.endpoint, cfg.tracing.project)
             store = Store(cfg.db)
             reg = Registry(store, cfg.harnesses, cfg.default_harness)
             if cfg.ntfy:
@@ -43,6 +45,8 @@ def create_app(registry: Registry | None = None, web_root: Path | None = None) -
                 await ntfy.aclose()
             if store:
                 store.close()
+            if tracer_provider:
+                tracer_provider.shutdown()
 
     app = FastAPI(
         title="Bright Factory registry",

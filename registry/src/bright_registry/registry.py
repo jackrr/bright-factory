@@ -2,7 +2,7 @@ import asyncio
 import logging
 import secrets
 import uuid
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 
 from bright_protocol import (
@@ -18,9 +18,12 @@ from bright_protocol import (
     StatusPart,
     TextDeltaEvent,
 )
+from opentelemetry import context
+from opentelemetry.trace import Link
 
+from bright_registry import tracing
 from bright_registry.bus import Bus
-from bright_registry.harness import Harness, Turn
+from bright_registry.harness import Harness, Turn, message_text
 from bright_registry.store import Event, Question, Store, now
 
 log = logging.getLogger(__name__)
@@ -64,6 +67,7 @@ class Registry:
         self._turns: dict[str, asyncio.Task] = {}
         self._approvals: dict[str, _Approval] = {}
         self._closing: set[asyncio.Task] = set()
+        self._turn_contexts: dict[str, context.Context] = {}
 
     def resume(self) -> None:
         """Wakes every session with mail left over from a previous run."""
@@ -160,11 +164,12 @@ class Registry:
             harness=harness,
             sandbox=sandbox,
             model=model,
-            trace_id=secrets.token_hex(16),
+            trace_id=tracing.new_trace_id(),
             status="idle",
             created_at=now(),
         )
         self.store.insert_session(s)
+        tracing.start_session(s)
         self.bus.publish(SessionEvent(type="session", session=s))
         if task:
             self._deliver(s.id, task, sender_id=caller)
@@ -190,10 +195,21 @@ class Registry:
         part = QuestionPart(
             type="question", question_id=question.id, session_id=caller, text=text
         )
-        self._append(caller, "agent", [part], sender_id=caller)
-        if target is not ME:
-            self._deliver(target, [part], sender_id=caller)
-        self._settle(caller)
+        with tracing.span(
+            "question sent",
+            self.trace_context(caller),
+            span_id=tracing.question_span_id(question.id),
+            attributes={
+                "session.id": caller,
+                "bright.question.id": question.id,
+                "bright.question.target_id": target or "me",
+                "input.value": text,
+            },
+        ):
+            self._append(caller, "agent", [part], sender_id=caller)
+            if target is not ME:
+                self._deliver(target, [part], sender_id=caller)
+            self._settle(caller)
         return question.id
 
     def question(self, question_id: str) -> Question:
@@ -209,12 +225,25 @@ class Registry:
         if q.answer is not None:
             raise RegistryError("question already answered")
         self._check_open(caller, q.asker_id)
-        self.store.answer_question(question_id, text)
-        return self._deliver(
-            q.asker_id,
-            [AnswerPart(type="answer", question_id=question_id, text=text)],
-            sender_id=caller,
-        )
+        with tracing.span(
+            "question answered",
+            tracing.remote(
+                self.session(q.asker_id).trace_id, tracing.question_span_id(question_id)
+            ),
+            links=tracing.current_links(),
+            attributes={
+                "session.id": q.asker_id,
+                "bright.question.id": question_id,
+                "bright.question.answered_by": caller or "me",
+                "output.value": text,
+            },
+        ):
+            self.store.answer_question(question_id, text)
+            return self._deliver(
+                q.asker_id,
+                [AnswerPart(type="answer", question_id=question_id, text=text)],
+                sender_id=caller,
+            )
 
     async def request_approval(
         self, session_id: str, action: str, tool_call_id: str | None = None
@@ -277,29 +306,46 @@ class Registry:
         """A turn is running, so new mail waits for the next one."""
         return session_id in self._turns
 
+    def trace_context(self, session_id: str) -> context.Context:
+        """Where a span of the session's work belongs: under the current span if that
+        is in the session's trace, else under its running turn, else under its root."""
+        s = self.session(session_id)
+        if tracing.in_trace(s.trace_id):
+            return context.get_current()
+        return self._turn_contexts.get(s.id) or tracing.session_root(s.trace_id)
+
     def wake(self, session_id: str) -> None:
         if session_id not in self._turns:
-            self._turns[session_id] = asyncio.create_task(self._run(session_id))
+            self._turns[session_id] = asyncio.create_task(
+                self._run(session_id, tracing.current_links())
+            )
 
-    async def _run(self, session_id: str) -> None:
+    async def _run(self, session_id: str, woken_by: Sequence[Link]) -> None:
         try:
-            while True:
-                ids, events = self.store.take_mailbox(session_id)
-                if not ids:
-                    return
-                for e in events:
-                    self.bus.publish(message_event(e.seq, e.message))
-                self._set_status(session_id, "working")
-                try:
-                    await self._turn(session_id, [e.message for e in events])
-                except asyncio.CancelledError:
-                    raise
-                except Exception:
-                    log.exception("turn failed for session %s", session_id)
+            s = self.session(session_id)
+            with tracing.span(
+                "session woken",
+                tracing.session_root(s.trace_id),
+                links=woken_by,
+                attributes=tracing.session_attributes(s),
+            ):
+                while True:
+                    ids, events = self.store.take_mailbox(session_id)
+                    if not ids:
+                        return
+                    for e in events:
+                        self.bus.publish(message_event(e.seq, e.message))
+                    self._set_status(session_id, "working")
+                    try:
+                        await self._turn(session_id, [e.message for e in events])
+                    except asyncio.CancelledError:
+                        raise
+                    except Exception:
+                        log.exception("turn failed for session %s", session_id)
+                        self.store.ack_mailbox(ids)
+                        self._set_status(session_id, "failed")
+                        return
                     self.store.ack_mailbox(ids)
-                    self._set_status(session_id, "failed")
-                    return
-                self.store.ack_mailbox(ids)
         finally:
             del self._turns[session_id]
             s = self.session(session_id)
@@ -311,32 +357,45 @@ class Registry:
     async def _turn(self, session_id: str, prompt: list[Message]) -> None:
         session = self.session(session_id)
         prompt_ids = {m.id for m in prompt}
-        await self.harnesses[session.harness].run_turn(
-            Turn(
-                session=session,
-                prompt=prompt,
-                history=lambda: [
-                    e.message
-                    for e in self.store.events(session_id)
-                    if e.message.id not in prompt_ids
-                ],
-                emit=lambda parts: self._append(
-                    session_id, "agent", parts, sender_id=session_id
-                ),
-                emit_delta=lambda text: self.bus.publish(
-                    TextDeltaEvent(type="text-delta", session_id=session_id, text=text)
-                ),
-                emit_tool_call=self.bus.publish,
-                request_approval=lambda action, tool_call_id: self.request_approval(
-                    session_id, action, tool_call_id
-                ),
-                issue_token=lambda: self.issue_token(session_id),
-                agent_session_id=self.store.agent_session_id(session_id),
-                set_agent_session_id=lambda a: self.store.set_agent_session_id(
-                    session_id, a
-                ),
-            )
+        turn = Turn(
+            session=session,
+            prompt=prompt,
+            history=lambda: [
+                e.message
+                for e in self.store.events(session_id)
+                if e.message.id not in prompt_ids
+            ],
+            emit=lambda parts: self._append(
+                session_id, "agent", parts, sender_id=session_id
+            ),
+            emit_delta=lambda text: self.bus.publish(
+                TextDeltaEvent(type="text-delta", session_id=session_id, text=text)
+            ),
+            emit_tool_call=self.bus.publish,
+            request_approval=lambda action, tool_call_id: self.request_approval(
+                session_id, action, tool_call_id
+            ),
+            issue_token=lambda: self.issue_token(session_id),
+            agent_session_id=self.store.agent_session_id(session_id),
+            set_agent_session_id=lambda a: self.store.set_agent_session_id(
+                session_id, a
+            ),
         )
+        with tracing.span(
+            f"invoke_agent {session.harness}",
+            context.get_current(),
+            attributes={
+                **tracing.session_attributes(session),
+                "gen_ai.operation.name": "invoke_agent",
+                "openinference.span.kind": "AGENT",
+                "input.value": "\n\n".join(message_text(m) for m in prompt),
+            },
+        ):
+            self._turn_contexts[session_id] = context.get_current()
+            try:
+                await self.harnesses[session.harness].run_turn(turn)
+            finally:
+                del self._turn_contexts[session_id]
 
     def _check_reach(self, caller: str | None, target_id: str) -> None:
         target = self.session(target_id)
