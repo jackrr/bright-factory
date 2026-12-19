@@ -68,10 +68,10 @@ async def test_session_tree_parent_comes_from_caller(registry):
 
 async def test_external_sessions_name_a_parent_or_default_to_me(registry):
     top = registry.create_session(ME, harness="fake")
-    cron = registry.create_session(ME, harness="fake", origin="schedule", parent_id=top.id)
+    looped = registry.create_session(ME, harness="fake", origin="loop", parent_id=top.id)
     script = registry.create_session(ME, harness="fake", origin="script")
 
-    assert cron.parent_id == top.id
+    assert looped.parent_id == top.id
     assert script.parent_id is None
 
 

@@ -153,7 +153,7 @@ class Registry:
         model: str | None = None,
         task: list[Part] | None = None,
     ) -> Session:
-        """A session caller's new session is always its own child. Me, schedules and
+        """A session caller's new session is always its own child. Me, loops and
         scripts may name any parent, or default to me."""
         if harness not in self.harnesses:
             raise RegistryError(f"unknown harness {harness!r}")
