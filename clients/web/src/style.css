@@ -270,3 +270,15 @@ code { font-size: 0.85em; }
 }
 .login h1 { margin: 0; }
 .login p { margin: 0; }
+
+.loop { display: flex; flex-direction: column; gap: 0.35rem; padding: 1rem; border-bottom: 1px solid var(--border); }
+.loop-head { display: flex; align-items: center; gap: 0.5rem; }
+.loop h2 { font-size: 1.05rem; margin: 0; flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.loop h3 { margin: 0.6rem 0 0; }
+.loop details { margin-top: 0.6rem; }
+.loop details summary { cursor: pointer; }
+.loop details .text { margin-top: 0.4rem; font-size: 0.9rem; }
+.triggers, .runs { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 0.4rem; }
+.triggers li { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.3rem 0.6rem; overflow-wrap: anywhere; }
+.runs a { display: flex; align-items: center; gap: 0.6rem; padding: 0.4rem 0; color: inherit; text-decoration: none; }
+.runs .title { flex: 1; min-width: 0; }

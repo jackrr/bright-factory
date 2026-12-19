@@ -4,11 +4,13 @@ from datetime import timedelta
 from pathlib import Path
 
 import pytest
+from conftest import TOKEN
+from fastapi.testclient import TestClient
 from test_registry import FakeHarness
 
 from bright_registry.github import GitHub
 from bright_registry.loops import Loop, Loops, SourceEvent, Trigger
-from bright_registry.main import main
+from bright_registry.main import create_app, main
 from bright_registry.registry import Registry, RegistryError
 from bright_registry.store import Store, now
 
@@ -182,3 +184,25 @@ async def test_code_review_triggers():
     assert loops.handle(gh("issue_comment.created", "c1", body="/reviewer")) == []
     assert loops.handle(gh("issue_comment.created", "c2", body="/review", association="NONE")) == []
     assert len(loops.handle(gh("issue_comment.created", "c3", body=" /review the auth"))) == 1
+
+
+def test_chat_api_lists_loops_with_their_latest_runs(harness):
+    store = Store()
+    store.add_device("laptop", TOKEN)
+    registry = Registry(store, {"fake": harness})
+    app = create_app(registry, sources={"fake": FakeSource()})
+    with TestClient(app, headers={"Authorization": f"Bearer {TOKEN}"}) as c:
+        loops = app.state.loops
+        loops.save(REVIEW)
+        first = c.portal.call(loops.handle, event(draft="false", number="1"))[0]
+        second = c.portal.call(loops.handle, event(type="comment", id="c2", body="/review"))[0]
+        c.portal.call(registry.idle)
+
+        (listed,) = c.get("/api/v1/loops").json()["loops"]
+
+    assert listed["name"] == "review" and listed["seeded"] is False
+    assert listed["harness"] is None and listed["triggers"][0]["dedup"] == "{repo}#{number}"
+    assert [(r["key"], r["session"]["id"]) for r in listed["runs"]] == [
+        ("c2", second.id),
+        ("o/r#1", first.id),
+    ]

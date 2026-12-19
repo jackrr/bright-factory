@@ -4,6 +4,7 @@
   import { setApi } from "./context.ts";
   import Inbox from "./Inbox.svelte";
   import Login from "./Login.svelte";
+  import Loops from "./Loops.svelte";
   import { follow, router } from "./router.svelte.ts";
   import { storage } from "./storage.ts";
 
@@ -37,6 +38,8 @@
       {#key router.route.id}
         <Conversation id={router.route.id} />
       {/key}
+    {:else if router.route.name === "loops"}
+      <Loops />
     {:else}
       <Inbox />
     {/if}

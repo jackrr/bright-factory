@@ -1,6 +1,7 @@
-export type Route = { name: "inbox" } | { name: "session"; id: string };
+export type Route = { name: "inbox" } | { name: "loops" } | { name: "session"; id: string };
 
 export function parse(path: string): Route {
+  if (/^\/loops\/?$/.test(path)) return { name: "loops" };
   const m = path.match(/^\/sessions\/([^/]+)\/?$/);
   return m ? { name: "session", id: decodeURIComponent(m[1]) } : { name: "inbox" };
 }

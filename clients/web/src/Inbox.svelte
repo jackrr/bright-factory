@@ -105,6 +105,7 @@
   <header class="bar">
     <h1>{archived ? "Archived" : "Inbox"}</h1>
     {#if !connected}<span class="offline">reconnecting…</span>{/if}
+    <a class="link" href="/loops">Loops</a>
     <button class="link" onclick={() => (archived = !archived)}>
       {archived ? "Inbox" : "Archived"}
     </button>

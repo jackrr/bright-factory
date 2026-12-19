@@ -416,6 +416,13 @@ class Store:
             (loop, key, session_id, event),
         )
 
+    def loop_runs(self, loop: str, limit: int) -> list[tuple[str, str]]:
+        """(key, session id) of the loop's latest runs, newest first."""
+        return self.db.execute(
+            "SELECT key, session_id FROM loop_runs WHERE loop = ? ORDER BY rowid DESC LIMIT ?",
+            (loop, limit),
+        ).fetchall()
+
     def loop_run_event(self, session_id: str) -> str | None:
         row = self.db.execute(
             "SELECT event FROM loop_runs WHERE session_id = ?", (session_id,)

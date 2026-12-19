@@ -3,6 +3,7 @@ import type {
   DecideRequest,
   Harnesses,
   Inbox,
+  Loops,
   Message,
   Part,
   SendResponse,
@@ -54,6 +55,10 @@ export class Api {
 
   tracing(): Promise<Tracing> {
     return this.request("GET", "/tracing");
+  }
+
+  loops(): Promise<Loops> {
+    return this.request("GET", "/loops");
   }
 
   start(req: StartRequest): Promise<Session> {

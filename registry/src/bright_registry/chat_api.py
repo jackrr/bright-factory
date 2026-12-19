@@ -6,6 +6,8 @@ from bright_protocol import (
     DecideRequest,
     Harnesses,
     Inbox,
+    LoopRun,
+    Loops,
     Message,
     MessageEvent,
     ReadEvent,
@@ -36,6 +38,7 @@ from bright_registry.registry import (
 )
 
 ATTENTION = ["needs-me", "working", "failed", "done"]
+LOOP_RUNS = 20
 
 
 def _registry(request: Request) -> Registry:
@@ -93,6 +96,24 @@ async def harnesses(registry: Reg) -> Harnesses:
 @router.get("/tracing")
 async def tracing(request: Request) -> Tracing:
     return Tracing(ui_url=request.app.state.trace_ui_url)
+
+
+@router.get("/loops", **EXCLUDE_UNSET)
+async def loops(request: Request, registry: Reg) -> Loops:
+    listed = request.app.state.loops.loops()
+    return Loops(
+        loops=[
+            {
+                **loop.model_dump(),
+                "runs": [
+                    LoopRun(key=key, session=s)
+                    for key, id in registry.store.loop_runs(loop.name, LOOP_RUNS)
+                    if (s := registry.store.get_session(id))
+                ],
+            }
+            for loop in listed
+        ]
+    )
 
 
 @router.post("/sessions", status_code=201, **EXCLUDE_UNSET)
