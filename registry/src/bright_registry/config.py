@@ -6,6 +6,7 @@ from pathlib import Path
 from acp.schema import EnvVariable, HttpHeader, HttpMcpServer, McpServerStdio
 
 from bright_registry.acp import AcpHarness
+from bright_registry.loops import Loop
 
 
 @dataclass
@@ -22,11 +23,22 @@ class TracingConfig:
 
 
 @dataclass
+class GitHubConfig:
+    app_id: int
+    private_key: str | None
+    """None when the credential is out of reach, e.g. to the admin CLI."""
+    webhook_secret: str | None = None
+    poll_interval: float = 300
+
+
+@dataclass
 class Config:
     db: Path
     harnesses: dict[str, AcpHarness] = field(default_factory=dict)
     default_harness: str | None = None
     ntfy: NtfyConfig | None = None
+    github: GitHubConfig | None = None
+    loops: list[Loop] = field(default_factory=list)
     tracing: TracingConfig | None = None
     web_url: str | None = None
     web_root: Path | None = None
@@ -57,6 +69,19 @@ def load(env: dict[str, str] = os.environ) -> Config:
     [ntfy]
     url = "https://ntfy.example/bright"  # the topic
     token_file = "/run/secrets/ntfy-token"  # default: $CREDENTIALS_DIRECTORY/ntfy-token
+
+    [github]  # a GitHub App, the source of loops with source = "github"
+    app_id = 123456
+    private_key_file = "/run/secrets/app.pem"  # default: $CREDENTIALS_DIRECTORY/github-app-key
+    webhook_secret_file = "/run/secrets/hook"  # default: $CREDENTIALS_DIRECTORY/github-webhook-secret
+                                               # without one, webhooks are refused; polling still runs
+    poll_interval = 300  # seconds
+
+    [loop.code-review]  # seeded loops: made exactly these at every start, and only
+                        # changed here; e.g. agents/code-review.toml
+    source = "github"
+    prompt = "..."
+    triggers = [{ event = "pull_request.opened" }]
 
     instructions = "..."  # given to every harness's agents at the start of each agent session
 
@@ -102,6 +127,8 @@ def load(env: dict[str, str] = os.environ) -> Config:
         harnesses=harnesses,
         default_harness=default,
         ntfy=_ntfy(raw["ntfy"], env) if "ntfy" in raw else None,
+        github=_github(raw["github"], env) if "github" in raw else None,
+        loops=[Loop(**{**loop, "name": name}) for name, loop in raw.get("loop", {}).items()],
         tracing=tracing,
         web_url=raw.get("web_url"),
         web_root=Path(raw["web_root"]) if "web_root" in raw else None,
@@ -134,9 +161,21 @@ def _mcp_server(
 
 
 def _ntfy(raw: dict, env: dict[str, str]) -> NtfyConfig:
-    token_file = raw.get("token_file")
-    if token_file is None:
-        default = Path(env.get("CREDENTIALS_DIRECTORY", "/nonexistent")) / "ntfy-token"
-        token_file = default if default.exists() else None
-    token = Path(token_file).read_text().strip() if token_file else None
-    return NtfyConfig(url=raw["url"], token=token)
+    return NtfyConfig(url=raw["url"], token=_secret(raw.get("token_file"), "ntfy-token", env))
+
+
+def _github(raw: dict, env: dict[str, str]) -> GitHubConfig:
+    return GitHubConfig(
+        app_id=int(raw["app_id"]),
+        private_key=_secret(raw.get("private_key_file"), "github-app-key", env),
+        webhook_secret=_secret(raw.get("webhook_secret_file"), "github-webhook-secret", env),
+        poll_interval=raw.get("poll_interval", 300),
+    )
+
+
+def _secret(path: str | None, credential: str, env: dict[str, str]) -> str | None:
+    """The file's contents; without a path, the systemd credential's, if it exists."""
+    if path is None:
+        default = Path(env.get("CREDENTIALS_DIRECTORY", "/nonexistent")) / credential
+        path = default if default.exists() else None
+    return Path(path).read_text().strip() if path else None

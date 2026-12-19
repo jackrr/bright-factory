@@ -247,7 +247,7 @@ class AcpHarness:
                     client,
                     self.command,
                     *self.args,
-                    env=_trace_env(self._env(), turn.session),
+                    env=_trace_env({**self._env(), **await turn.env()}, turn.session),
                     cwd=self.cwd,
                     use_unstable_protocol=True,
                 )

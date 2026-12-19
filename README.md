@@ -10,6 +10,7 @@ One repo for the Bright Factory orchestrator, its protocol, agents, tools and cl
 | `registry/` | Sessions, mailboxes, routing, ACP client, sessions MCP server, chat API server and notifier. One deployable; the chat API is the registry's client-facing side, kept as its own module. |
 | `agents/assistant/` | The Deep Agents assistant and its ACP adapter. |
 | `agents/memory.md` | The instructions every agent session opens with: the memory write policy for the Graphiti MCP server, and how to handle tool failures. |
+| `agents/code-review.toml` | The code review loop, as data: see [Loops](#loops). |
 | `mcp/` | MCP servers: movies (watchlist and recommendations), linear-triage (todo capture and triage); jellyfin to come. |
 | `sandboxes/` | The sandbox launcher and the manifest format. Per-app `devcontainer.json` files stay in each app's repo; manifests point at them. |
 | `clients/tui/` | Terminal chat client. |
@@ -55,7 +56,7 @@ nix build .#web
 nix flake check
 ```
 
-The flake exports `packages.x86_64-linux.registry`, `packages.x86_64-linux.movies` (the movies MCP server), `packages.x86_64-linux.linear-triage` (the todo MCP server), `packages.x86_64-linux.web` (the browser client) and `nixosModules.default`, which defines `services.bright-registry` (`enable`, `host`, `port`; `webPackage`, the browser client served at `/`, default `packages.web`; default `127.0.0.1:8100`; `settings` for the registry's TOML config, e.g. the ACP harness commands and the ntfy topic, see `registry/src/bright_registry/config.py`; `ntfyTokenFile` for the topic's access token; `agentPackages`, put on the service's PATH for the harness commands and MCP servers, e.g. `pkgs.claude-agent-acp` and `packages.movies`; `environmentFile` for the agents' secrets, e.g. `CLAUDE_CODE_OAUTH_TOKEN`; a variable an `[mcp.<name>]` server takes with `pass_env`, e.g. `TMDB_API_KEY`, is kept from the agents unless their `[harness.<name>]` lists it in its own `pass_env`; `readWritePaths` for directories agents may write besides the state directory, which is also their `HOME` and default `cwd`). `firewallInterfaces` opens the port on the given interfaces; with `host = "0.0.0.0"` and `firewallInterfaces = [ "tailscale0" ]` the chat API is reachable over the tailnet. The module also installs a `bright-registry` admin command that runs the CLI as the service user, e.g. `sudo bright-registry add-device phone`. A host that imports the module deploys a new version by bumping this flake input.
+The flake exports `packages.x86_64-linux.registry`, `packages.x86_64-linux.movies` (the movies MCP server), `packages.x86_64-linux.linear-triage` (the todo MCP server), `packages.x86_64-linux.web` (the browser client) and `nixosModules.default`, which defines `services.bright-registry` (`enable`, `host`, `port`; `webPackage`, the browser client served at `/`, default `packages.web`; default `127.0.0.1:8100`; `settings` for the registry's TOML config, e.g. the ACP harness commands and the ntfy topic, see `registry/src/bright_registry/config.py`; `ntfyTokenFile` for the topic's access token; `githubAppKeyFile` and `githubWebhookSecretFile` for the loops' GitHub App; `agentPackages`, put on the service's PATH for the harness commands and MCP servers, e.g. `pkgs.claude-agent-acp` and `packages.movies`; `environmentFile` for the agents' secrets, e.g. `CLAUDE_CODE_OAUTH_TOKEN`; a variable an `[mcp.<name>]` server takes with `pass_env`, e.g. `TMDB_API_KEY`, is kept from the agents unless their `[harness.<name>]` lists it in its own `pass_env`; `readWritePaths` for directories agents may write besides the state directory, which is also their `HOME` and default `cwd`). `firewallInterfaces` opens the port on the given interfaces; with `host = "0.0.0.0"` and `firewallInterfaces = [ "tailscale0" ]` the chat API is reachable over the tailnet. The module also installs a `bright-registry` admin command that runs the CLI as the service user, e.g. `sudo bright-registry add-device phone`. A host that imports the module deploys a new version by bumping this flake input.
 
 ## Tracing
 
@@ -92,6 +93,29 @@ services.bright-registry.settings.mcp.linear-triage = {
 ```
 
 The team's T-shirt estimates must be on; see [`mcp/linear-triage/README.md`](mcp/linear-triage/README.md).
+
+### Loops
+
+A loop starts a top-level session (`origin` `loop`) for each event from its source that one of its triggers matches. Loops are kept in the registry's database and come two ways. **Seeded** loops are `[loop.<name>]` entries in the registry config: every start makes the seeded loops exactly those (adding, replacing, and deleting ones no longer configured), and only the config changes them. Other loops are made by agents with the sessions tools `save_loop` and `delete_loop`, each of which waits for my approval; agents cannot change or delete seeded loops. `list_loops`, and `bright-registry loops` as the service user, list them all with a `seeded` flag.
+
+A loop has a `name`, a `source`, a `prompt` (the session's task, followed by the event's fields), `triggers`, and optionally `harness`, `model` and `enabled`. Each trigger names an `event` type, may `match` event fields against regexes, and has a `dedup` template over the event's fields (default `{id}`): the loop starts no session for a key it has run before. The first trigger an event matches wins. A loop ignores events from before it was first saved.
+
+The only source so far is `github`, a GitHub App. It hears of `pull_request.opened`, `pull_request.ready_for_review` and `issue_comment.created` (on open pull requests only) by webhook at `/github/webhook`, and by polling every repository the App is installed on as a backstop; both give an event the same `id`. Events carry `repo`, `installation`, `number`, `title`, `url`, `author`, `association` (GitHub's `author_association`), `body`, and `draft`, `head_sha` and `base` for pull requests or `comment_id` for comments. A loop session's agent gets `GH_TOKEN`, an App token limited to the event's repository that lasts an hour, so `gh` acts as the App's bot. The App's own comments are ignored.
+
+To set it up, create a GitHub App with repository permissions Pull requests: read and write, Contents: read, Issues: read and Metadata: read, subscribed to Pull request and Issue comment events, with a webhook URL of `https://<registry>/github/webhook` and a webhook secret, and install it on the repositories to watch. Then:
+
+```nix
+services.bright-registry = {
+  settings.github = { app_id = 123456; poll_interval = 300; };
+  githubAppKeyFile = "/run/secrets/github-app.pem";
+  githubWebhookSecretFile = "/run/secrets/github-webhook-secret";
+  agentPackages = [ pkgs.gh pkgs.git ];
+};
+```
+
+Webhooks need `/github/webhook` reachable from GitHub; without that (or without a secret), polling alone runs the loops, up to `poll_interval` late.
+
+[`agents/code-review.toml`](agents/code-review.toml) is the code review loop: it reviews a pull request when it opens or leaves draft, and again on a `/review` comment, for the repository's owner, members and collaborators only. The bot posts one review: inline comments on high-confidence, high-risk issues only, an approval when it finds none and can stand behind the change, or nothing. Seed it with `services.bright-registry.settings.loop.code-review = builtins.fromTOML (builtins.readFile "${bright-factory}/agents/code-review.toml");`; the config key names the loop. Its harness's agents run unattended, so they must not stop for tool approvals.
 
 ### Memory (Graphiti)
 
