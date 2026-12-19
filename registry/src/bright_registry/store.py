@@ -64,6 +64,25 @@ CREATE TABLE IF NOT EXISTS reads (
   session_id TEXT PRIMARY KEY REFERENCES sessions(id),
   seq INTEGER NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS loops (
+  name TEXT PRIMARY KEY,
+  definition TEXT NOT NULL,
+  created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS loop_runs (
+  loop TEXT NOT NULL,
+  key TEXT NOT NULL,
+  session_id TEXT NOT NULL UNIQUE REFERENCES sessions(id),
+  event TEXT NOT NULL,
+  PRIMARY KEY (loop, key)
+);
+
+CREATE TABLE IF NOT EXISTS cursors (
+  name TEXT PRIMARY KEY,
+  value TEXT NOT NULL
+);
 """
 
 SESSION_COLUMNS = (
@@ -344,6 +363,59 @@ class Store:
 
     def devices(self) -> list[str]:
         return [r[0] for r in self.db.execute("SELECT name FROM devices ORDER BY name")]
+
+    def loops(self) -> list[tuple[str, datetime]]:
+        """Each loop's definition (JSON) and when it was first saved."""
+        rows = self.db.execute("SELECT definition, created_at FROM loops ORDER BY name")
+        return [(r[0], datetime.fromisoformat(r[1])) for r in rows]
+
+    def get_loop(self, name: str) -> tuple[str, datetime] | None:
+        row = self.db.execute(
+            "SELECT definition, created_at FROM loops WHERE name = ?", (name,)
+        ).fetchone()
+        return row and (row[0], datetime.fromisoformat(row[1]))
+
+    def put_loop(self, name: str, definition: str) -> None:
+        """Saving over a loop keeps when it was first saved."""
+        self.db.execute(
+            "INSERT INTO loops (name, definition, created_at) VALUES (?, ?, ?) "
+            "ON CONFLICT (name) DO UPDATE SET definition = excluded.definition",
+            (name, definition, now().isoformat()),
+        )
+
+    def delete_loop(self, name: str) -> bool:
+        return self.db.execute("DELETE FROM loops WHERE name = ?", (name,)).rowcount > 0
+
+    def has_loop_run(self, loop: str, key: str) -> bool:
+        return (
+            self.db.execute(
+                "SELECT 1 FROM loop_runs WHERE loop = ? AND key = ?", (loop, key)
+            ).fetchone()
+            is not None
+        )
+
+    def insert_loop_run(self, loop: str, key: str, session_id: str, event: str) -> None:
+        self.db.execute(
+            "INSERT INTO loop_runs (loop, key, session_id, event) VALUES (?, ?, ?, ?)",
+            (loop, key, session_id, event),
+        )
+
+    def loop_run_event(self, session_id: str) -> str | None:
+        row = self.db.execute(
+            "SELECT event FROM loop_runs WHERE session_id = ?", (session_id,)
+        ).fetchone()
+        return row and row[0]
+
+    def cursor(self, name: str) -> str | None:
+        row = self.db.execute("SELECT value FROM cursors WHERE name = ?", (name,)).fetchone()
+        return row and row[0]
+
+    def set_cursor(self, name: str, value: str) -> None:
+        self.db.execute(
+            "INSERT INTO cursors (name, value) VALUES (?, ?) "
+            "ON CONFLICT (name) DO UPDATE SET value = excluded.value",
+            (name, value),
+        )
 
     def token_device(self, token: str) -> str | None:
         row = self.db.execute(

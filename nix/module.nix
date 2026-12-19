@@ -84,6 +84,20 @@ in
       example = "/run/secrets/ntfy-token";
       description = "Access token for the ntfy topic in settings.ntfy.url, passed to the service as a credential.";
     };
+
+    githubAppKeyFile = lib.mkOption {
+      type = lib.types.nullOr lib.types.str;
+      default = null;
+      example = "/run/secrets/github-app.pem";
+      description = "Private key of the GitHub App in settings.github.app_id, passed to the service as a credential.";
+    };
+
+    githubWebhookSecretFile = lib.mkOption {
+      type = lib.types.nullOr lib.types.str;
+      default = null;
+      example = "/run/secrets/github-webhook-secret";
+      description = "The GitHub App's webhook secret, passed to the service as a credential. Without it, webhooks are refused and loops rely on polling.";
+    };
   };
 
   config = lib.mkIf cfg.enable {
@@ -114,7 +128,12 @@ in
 
       serviceConfig = {
         ExecStart = "${cfg.package}/bin/bright-registry";
-        LoadCredential = lib.optional (cfg.ntfyTokenFile != null) "ntfy-token:${cfg.ntfyTokenFile}";
+        LoadCredential =
+          lib.optional (cfg.ntfyTokenFile != null) "ntfy-token:${cfg.ntfyTokenFile}"
+          ++ lib.optional (cfg.githubAppKeyFile != null) "github-app-key:${cfg.githubAppKeyFile}"
+          ++ lib.optional (
+            cfg.githubWebhookSecretFile != null
+          ) "github-webhook-secret:${cfg.githubWebhookSecretFile}";
         EnvironmentFile = lib.optional (cfg.environmentFile != null) cfg.environmentFile;
         Restart = "on-failure";
 

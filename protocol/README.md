@@ -89,8 +89,12 @@ Agents orchestrate other agents through the registry's MCP server at `/mcp` (str
 | `list_children` | | `Session[]` |
 | `ask_parent` | `question` | `Asked` |
 | `answer_child` | `question_id`, `answer` | `Answered` |
+| `list_loops` | | `Loop[]` |
+| `save_loop` | `loop` | The saved `Loop`. |
+| `delete_loop` | `name` | Text. |
 
 - **Reach.** A token reaches only its own session's parent and children. `send_to_session` takes only the caller's own children. A request without a live session token gets 401: a session's tokens are revoked when it is done or failed, and it gets a new one if I reopen it. A session can't message or answer a closed session; only I can reopen one. A refused call returns a tool error.
 - **Spawn.** The caller becomes the parent, with `origin` `agent`. `harness` defaults to the caller's. `app` is recorded as the session's `sandbox`; launching it is the sandbox registry's job.
 - **Questions.** `ask_parent` returns right away, and the agent should end its turn. The asker goes to `waiting-on-parent`, and the question arrives as the parent's next message, a `question` part. From a top-level session it comes to me, and the session goes to `needs-me`. Questions are matched by id, so several can be open at once, and the asker keeps waiting between turns until all are answered. `answer_child` answers one of them; the answer arrives as the child's next message, an `answer` part. If the parent is closed, or closes before answering, the question comes to me instead, and the asker goes to `needs-me`.
 - **Status.** When a child is closed by someone other than its parent, the parent gets a `status` part, unless the parent is closed too.
+- **Loops.** Any session can list loops. `save_loop` (create, or replace by name) and `delete_loop` ask me for approval first, as an `approval` part showing the new loop and, when replacing, the old one; the session is `needs-me` until I decide, and a denial is a tool error. A loop's sessions are top-level, with `origin` `loop`. See the root README.
