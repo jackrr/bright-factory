@@ -41,3 +41,33 @@ test("a message sent mid-turn", async ({ page, shot }) => {
   await expect(page.getByText(/follow up$/)).toHaveCount(2);
   await shot("sent");
 });
+
+const MARKDOWN = [
+  "Summary",
+  "",
+  "## Findings",
+  "",
+  "- **bold** item with `inline code`",
+  "- a [link](https://example.com)",
+  "",
+  "```",
+  "const x = 1;",
+  "```",
+  "",
+  "| a | b |",
+  "| - | - |",
+  "| 1 | 2 |",
+].join("\n");
+
+test("markdown in a reply", async ({ page, shot }) => {
+  await start(page, MARKDOWN);
+  const reply = page.locator(".msg-agent .md");
+  await expect(reply.getByRole("heading", { name: "Findings" })).toBeVisible();
+  await expect(reply.locator("strong")).toHaveText("bold");
+  await expect(reply.locator("pre code")).toHaveText("const x = 1;\n");
+  await expect(reply.getByRole("link", { name: "link" })).toHaveAttribute("target", "_blank");
+  await expect(page.locator(".msg-me .md")).toHaveCount(0);
+  await shot("phone");
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await shot("desktop");
+});
