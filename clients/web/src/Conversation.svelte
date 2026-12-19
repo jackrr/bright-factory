@@ -6,7 +6,7 @@
   import PartView from "./Part.svelte";
   import { navigate } from "./router.svelte.ts";
   import ToolCall from "./ToolCall.svelte";
-  import { shortId } from "./ui.ts";
+  import { markdown, shortId } from "./ui.ts";
 
   let { id }: { id: string } = $props();
 
@@ -206,7 +206,7 @@
             </a>
           {/if}
           {#each m.parts as part, i (i)}
-            <PartView {part} {live} />
+            <PartView {part} {live} plain={mine} />
           {/each}
           <time class="meta" datetime={m.created_at}>
             {new Date(m.created_at).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}
@@ -219,7 +219,7 @@
         <div class="msg msg-agent turn">
           {#each live.turn as segment, i (segment.kind === "tool" ? segment.id : i)}
             {#if segment.kind === "text"}
-              <p class="text">{segment.text}</p>
+              <div class="md">{@html markdown(segment.text)}</div>
             {:else}
               <ToolCall call={live.toolCalls[segment.id]} />
             {/if}

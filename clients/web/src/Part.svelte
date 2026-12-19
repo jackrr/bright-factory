@@ -4,9 +4,9 @@
   import { useApi } from "./context.ts";
   import { approvalOpen, decisions, questionOpen, type Live } from "./live.ts";
   import ToolCall from "./ToolCall.svelte";
-  import { host, linkify, shortId } from "./ui.ts";
+  import { host, linkify, markdown, shortId } from "./ui.ts";
 
-  let { part, live }: { part: Part; live: Live } = $props();
+  let { part, live, plain = false }: { part: Part; live: Live; plain?: boolean } = $props();
 
   const { api } = useApi();
 
@@ -43,7 +43,9 @@
   }
 </script>
 
-{#if part.type === "text"}
+{#if part.type === "text" && !plain}
+  <div class="md">{@html markdown(part.text)}</div>
+{:else if part.type === "text"}
   <p class="text">
     {#each linkify(part.text) as run, i (i)}
       {#if run.url}<a href={run.url} target="_blank" rel="noopener noreferrer">{run.text}</a
@@ -80,7 +82,7 @@
         </a>
       {/if}
     </span>
-    <p class="text">{q.text}</p>
+    <div class="md">{@html markdown(q.text)}</div>
     {#if !answered && questionOpen(live, q)}
       {#if q.options?.length}
         <div class="actions options">

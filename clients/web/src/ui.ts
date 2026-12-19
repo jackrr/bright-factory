@@ -1,3 +1,5 @@
+import MarkdownIt from "markdown-it";
+
 export function ago(iso: string, now = Date.now()): string {
   const s = (now - Date.parse(iso)) / 1000;
   if (s < 60) return "just now";
@@ -31,4 +33,19 @@ export function linkify(text: string): { text: string; url?: string }[] {
   }
   if (last < text.length) out.push({ text: text.slice(last) });
   return out;
+}
+
+const md = new MarkdownIt({ linkify: true, breaks: true });
+md.renderer.rules.link_open = (tokens, i, options, _env, self) => {
+  const href = tokens[i].attrGet("href") ?? "";
+  if (!href.startsWith("/")) {
+    tokens[i].attrSet("target", "_blank");
+    tokens[i].attrSet("rel", "noopener noreferrer");
+  }
+  return self.renderToken(tokens, i, options);
+};
+
+/** Renders agent markdown to HTML. Raw HTML in the source is escaped. */
+export function markdown(text: string): string {
+  return md.render(text);
 }
