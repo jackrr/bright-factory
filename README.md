@@ -133,7 +133,7 @@ services.bright-registry = {
 
 Webhooks need `/github/webhook` reachable from GitHub; without that (or without a secret), polling alone runs the loops, up to `poll_interval` late.
 
-[`agents/code-review.toml`](agents/code-review.toml) is the code review loop: it reviews a pull request when it opens or leaves draft, and again on a `/review` comment, for the repository's owner, members and collaborators only. The bot posts one review: inline comments on high-confidence, high-risk issues only, an approval when it finds none and can stand behind the change, or nothing. Seed it with `services.bright-registry.settings.loop.code-review = builtins.fromTOML (builtins.readFile "${bright-factory}/agents/code-review.toml");`; the config key names the loop. Its harness's agents run unattended, so they must not stop for tool approvals.
+[`agents/code-review.toml`](agents/code-review.toml) is the code review loop: it reviews a pull request when it opens or leaves draft, and again on a `/review` comment, for the repository's owner, members and collaborators only. It first reacts 👀 to the `/review` comment, or to the pull request when it opens. The bot then posts one review: inline comments on high-confidence, high-risk issues only, an approval when it finds none and can stand behind the change, or nothing. Seed it with `services.bright-registry.settings.loop.code-review = builtins.fromTOML (builtins.readFile "${bright-factory}/agents/code-review.toml");`; the config key names the loop. Its harness's agents run unattended, so they must not stop for tool approvals.
 
 ### Memory (Graphiti)
 
