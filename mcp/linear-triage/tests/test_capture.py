@@ -1,0 +1,311 @@
+import json
+
+import httpx
+import pytest
+
+from linear_triage.client import LinearClient, LinearError
+from linear_triage.todos import capture, complete, update
+
+TEAM = {
+    "id": "team-1",
+    "timezone": "America/New_York",
+    "labels": {
+        "nodes": [
+            {"id": "label-context", "name": "Context", "parent": None},
+            {"id": "label-home", "name": "home", "parent": {"name": "Context"}},
+            {"id": "label-out", "name": "out", "parent": {"name": "Context"}},
+            {"id": "label-feature", "name": "Feature", "parent": None},
+        ]
+    },
+    "projects": {
+        "nodes": [
+            {"id": "project-errands", "name": "Errands", "description": "", "status": {"type": "backlog"}},
+            {"id": "project-home", "name": "Home", "description": "", "status": {"type": "backlog"}},
+        ]
+    },
+    "states": {
+        "nodes": [
+            {"id": "state-backlog", "name": "Backlog", "type": "backlog", "position": 0},
+            {"id": "state-todo", "name": "Todo", "type": "unstarted", "position": 1},
+            {"id": "state-merged", "name": "Merged", "type": "completed", "position": 9},
+            {"id": "state-done", "name": "Done", "type": "completed", "position": 3},
+            {"id": "state-canceled", "name": "Canceled", "type": "canceled", "position": 4},
+        ]
+    },
+}
+
+
+def issue(identifier: str, **fields) -> dict:
+    return {
+        "identifier": identifier,
+        "title": "Buy stamps",
+        "url": f"https://linear.app/x/issue/{identifier}",
+        "priority": 0,
+        "estimate": None,
+        "dueDate": None,
+        "createdAt": "2026-12-19T12:00:00.000Z",
+        "state": {"name": "Backlog", "type": "backlog"},
+        "project": None,
+        "labels": {"nodes": []},
+        **fields,
+    }
+
+
+class Clock:
+    def __init__(self):
+        self.now = 0.0
+
+    def __call__(self) -> float:
+        return self.now
+
+
+class FakeLinear:
+    """Linear's token endpoint and GraphQL API. Tokens are token-1, token-2, ...;
+    revoked ones get a 401."""
+
+    def __init__(self, handler):
+        self.handler = handler
+        self.tokens_issued = 0
+        self.revoked: set[str] = set()
+        self.requests: list[dict] = []
+        self.clock = Clock()
+
+    def client(self) -> LinearClient:
+        http_client = httpx.Client(transport=httpx.MockTransport(self._handle))
+        return LinearClient("client-id", "client-secret", http_client=http_client, clock=self.clock)
+
+    def _handle(self, request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/oauth/token":
+            assert request.headers["Authorization"] == httpx.BasicAuth(
+                "client-id", "client-secret"
+            )._auth_header
+            assert dict(httpx.QueryParams(request.content.decode())) == {
+                "grant_type": "client_credentials",
+                "scope": "read,write",
+            }
+            self.tokens_issued += 1
+            return httpx.Response(
+                200,
+                json={
+                    "access_token": f"token-{self.tokens_issued}",
+                    "token_type": "Bearer",
+                    "expires_in": 2591999,
+                    "scope": "read write",
+                },
+            )
+        token = request.headers["Authorization"].removeprefix("Bearer ")
+        if token in self.revoked:
+            return httpx.Response(401, json={"errors": [{"message": "Authentication required"}]})
+        body = json.loads(request.content)
+        self.requests.append(body)
+        return httpx.Response(200, json=self.handler(body))
+
+
+def linear(handler) -> tuple[LinearClient, list[dict]]:
+    fake = FakeLinear(handler)
+    return fake.client(), fake.requests
+
+
+def test_capture_resolves_project_contexts_and_size():
+    def handler(body):
+        assert "issueCreate" in body["query"]
+        return {
+            "data": {
+                "issueCreate": {
+                    "success": True,
+                    "issue": issue(
+                        "JAC-200",
+                        estimate=2,
+                        priority=2,
+                        dueDate="2026-12-23",
+                        project={"name": "Errands"},
+                        labels={"nodes": [{"name": "out", "parent": {"name": "Context"}}]},
+                    ),
+                }
+            }
+        }
+
+    client, requests = linear(handler)
+
+    todo = capture(
+        client,
+        TEAM,
+        "Buy stamps",
+        project="errands",
+        contexts=["out"],
+        size="S",
+        priority="high",
+        due_date="2026-12-23",
+    )
+
+    assert requests[0]["variables"]["input"] == {
+        "teamId": "team-1",
+        "title": "Buy stamps",
+        "projectId": "project-errands",
+        "labelIds": ["label-out"],
+        "estimate": 2,
+        "priority": 2,
+        "dueDate": "2026-12-23",
+    }
+    assert todo.identifier == "JAC-200"
+    assert todo.contexts == ["out"]
+    assert todo.size == "S"
+
+
+def test_capture_unknown_project_lists_open_ones():
+    client, requests = linear(lambda body: pytest.fail("no request expected"))
+
+    with pytest.raises(LinearError, match="open projects: Errands, Home"):
+        capture(client, TEAM, "Buy stamps", project="Garden")
+
+
+def test_open_issues_follows_pages():
+    pages = {
+        None: {"nodes": [issue("JAC-1")], "pageInfo": {"hasNextPage": True, "endCursor": "c1"}},
+        "c1": {"nodes": [issue("JAC-2")], "pageInfo": {"hasNextPage": False, "endCursor": "c2"}},
+    }
+    client, requests = linear(lambda body: {"data": {"issues": pages[body["variables"]["after"]]}})
+
+    issues = client.open_issues("JAC")
+
+    assert [i["identifier"] for i in issues] == ["JAC-1", "JAC-2"]
+    assert all(r["variables"]["key"] == "JAC" for r in requests)
+
+
+def test_graphql_errors_raise():
+    client, _ = linear(lambda body: {"errors": [{"message": "Authentication required"}]})
+
+    with pytest.raises(LinearError, match="Authentication required"):
+        client.team("JAC")
+
+
+TEAM_RESPONSE = {"data": {"teams": {"nodes": [TEAM]}}}
+
+
+def test_token_is_reused_until_near_expiry():
+    fake = FakeLinear(lambda body: TEAM_RESPONSE)
+    client = fake.client()
+
+    client.team("JAC")
+    fake.clock.now = 20 * 24 * 3600
+    client.team("JAC")
+    assert fake.tokens_issued == 1
+
+    fake.clock.now = 29.5 * 24 * 3600
+    client.team("JAC")
+    assert fake.tokens_issued == 2
+
+
+def test_a_rejected_token_is_replaced_once():
+    fake = FakeLinear(lambda body: TEAM_RESPONSE)
+    client = fake.client()
+    client.team("JAC")
+
+    fake.revoked.add("token-1")
+    assert client.team("JAC") == TEAM
+    assert fake.tokens_issued == 2
+
+    fake.revoked.add("token-2")
+    fake.revoked.add("token-3")
+    with pytest.raises(LinearError, match="rejected the OAuth app's token"):
+        client.team("JAC")
+
+
+def test_missing_credentials_say_so():
+    client = LinearClient("", "", http_client=httpx.Client(transport=httpx.MockTransport(
+        lambda request: pytest.fail("no request expected")
+    )))
+
+    with pytest.raises(LinearError, match="LINEAR_CLIENT_ID and LINEAR_CLIENT_SECRET"):
+        client.team("JAC")
+
+
+def updating(issue_before: dict, issue_after: dict):
+    def handler(body):
+        if "issueUpdate" in body["query"]:
+            return {"data": {"issueUpdate": {"success": True, "issue": issue_after}}}
+        assert body["variables"] == {"id": issue_before["identifier"]}
+        return {"data": {"issue": issue_before}}
+
+    return linear(handler)
+
+
+STAMPS = issue(
+    "JAC-200",
+    id="uuid-200",
+    labels={
+        "nodes": [
+            {"id": "label-feature", "name": "Feature", "parent": None},
+            {"id": "label-home", "name": "home", "parent": {"name": "Context"}},
+        ]
+    },
+)
+
+
+def test_update_replaces_only_context_labels():
+    client, requests = updating(STAMPS, STAMPS)
+
+    update(client, TEAM, "JAC-200", contexts=["out"], size="XS", status="todo", due_date="2026-12-24")
+
+    update_request = requests[-1]
+    assert update_request["variables"]["id"] == "uuid-200"
+    assert update_request["variables"]["input"] == {
+        "labelIds": ["label-feature", "label-out"],
+        "estimate": 1,
+        "stateId": "state-todo",
+        "dueDate": "2026-12-24",
+    }
+
+
+def test_update_leaves_labels_alone_without_contexts():
+    client, requests = updating(STAMPS, STAMPS)
+
+    update(client, TEAM, "JAC-200", title="Buy forever stamps")
+
+    assert requests[-1]["variables"]["input"] == {"title": "Buy forever stamps"}
+
+
+def test_update_unknown_status_lists_statuses():
+    client, _ = updating(STAMPS, STAMPS)
+
+    with pytest.raises(LinearError, match="statuses: Backlog, Todo, Done, Canceled, Merged"):
+        update(client, TEAM, "JAC-200", status="Someday")
+
+
+def test_update_needs_a_field():
+    client, _ = updating(STAMPS, STAMPS)
+
+    with pytest.raises(LinearError, match="nothing to update"):
+        update(client, TEAM, "JAC-200")
+
+
+def test_complete_moves_to_the_first_completed_status():
+    done = {**STAMPS, "state": {"name": "Done", "type": "completed"}}
+    client, requests = updating(STAMPS, done)
+
+    todo = complete(client, TEAM, "JAC-200")
+
+    assert requests[-1]["variables"]["input"] == {"stateId": "state-done"}
+    assert todo.status == "Done"
+
+
+def test_unknown_issue_says_so():
+    client, _ = linear(lambda body: {"errors": [{"message": "Entity not found: Issue"}]})
+
+    with pytest.raises(LinearError, match="no Linear issue JAC-999"):
+        complete(client, TEAM, "JAC-999")
+
+
+def test_update_clears_the_due_date():
+    client, requests = updating(STAMPS, STAMPS)
+
+    update(client, TEAM, "JAC-200", clear_due_date=True)
+
+    assert requests[-1]["variables"]["input"] == {"dueDate": None}
+
+
+def test_update_refuses_a_due_date_and_clearing_it():
+    client, _ = updating(STAMPS, STAMPS)
+
+    with pytest.raises(LinearError, match="not both"):
+        update(client, TEAM, "JAC-200", due_date="2026-12-24", clear_due_date=True)
