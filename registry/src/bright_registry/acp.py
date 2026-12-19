@@ -11,7 +11,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 import acp.telemetry
-from acp import PROTOCOL_VERSION, RequestPermissionResponse, spawn_agent_process
+from acp import PROTOCOL_VERSION, RequestError, RequestPermissionResponse, spawn_agent_process
 from acp.client.connection import ClientSideConnection
 from acp.schema import (
     AcceptElicitationResponse,
@@ -45,6 +45,7 @@ from opentelemetry.trace import Span, StatusCode
 
 from bright_registry import elicitation, tracing
 from bright_registry.harness import Turn, message_text
+from bright_registry.sandbox import PLACEHOLDER, Sandbox, agent_env, client_env
 
 log = logging.getLogger(__name__)
 
@@ -146,7 +147,8 @@ class _Agent:
 
 @dataclass
 class AcpHarness:
-    """Runs one agent process per live session over ACP (stdio).
+    """Runs one agent process per live session over ACP (stdio), in the session's
+    sandbox when the harness has one.
 
     Sessions survive restarts: the agent's ACP session id is stored and reloaded with
     session/load when the agent supports it; otherwise the transcript is replayed into
@@ -163,6 +165,9 @@ class AcpHarness:
     withheld_env: Collection[str] = ()
     """Variables of the registry's environment kept from the agent, e.g. secrets only
     its MCP servers need."""
+    sandbox: Sandbox | None = None
+    """Without one, the agent runs on the host with the registry's environment, less
+    withheld_env."""
     _agents: dict[str, _Agent] = field(default_factory=dict, init=False)
     _unprompted: dict[str, bool] = field(default_factory=dict, init=False)
     """Sessions whose turn has not yet prompted the agent, and whether it was halted meanwhile."""
@@ -209,7 +214,7 @@ class AcpHarness:
                 await agent.conn.cancel(session_id=agent.acp_session_id)
             await prompt
         except BaseException:
-            await self.close(turn.session.id)
+            await self._stop(turn.session.id)
             raise
         finally:
             agent.client.on_tool_call = lambda u: None
@@ -227,12 +232,19 @@ class AcpHarness:
             await agent.conn.cancel(session_id=agent.acp_session_id)
 
     async def close(self, session_id: str) -> None:
-        if agent := self._agents.pop(session_id, None):
-            await agent.stack.aclose()
+        """The session is over: stops its agent and removes its sandbox."""
+        await self._stop(session_id)
+        if self.sandbox:
+            await self.sandbox.remove(session_id)
 
     async def aclose(self) -> None:
+        """Stops every agent; sandboxes stay for their sessions to resume in."""
         for session_id in list(self._agents):
-            await self.close(session_id)
+            await self._stop(session_id)
+
+    async def _stop(self, session_id: str) -> None:
+        if agent := self._agents.pop(session_id, None):
+            await agent.stack.aclose()
 
     async def _start(self, turn: Turn) -> tuple[_Agent, bool]:
         stack = AsyncExitStack()
@@ -242,13 +254,24 @@ class AcpHarness:
             trace_file = _TraceFile(traceparent)
             stack.callback(trace_file.close)
         try:
+            session_env = await turn.env()
+            mcp_servers = self._mcp_servers(turn, trace_file)
+            if self.sandbox:
+                command, args, env, mcp_servers = await self._sandboxed(
+                    turn, session_env, mcp_servers, stack
+                )
+                spawn_cwd, cwd = os.getcwd(), self.sandbox.spec.cwd
+            else:
+                command, args, spawn_cwd = self.command, self.args, self.cwd
+                cwd = spawn_cwd
+                env = _trace_env({**self._env(), **session_env}, turn.session)
             conn, _ = await stack.enter_async_context(
                 spawn_agent_process(
                     client,
-                    self.command,
-                    *self.args,
-                    env=_trace_env({**self._env(), **await turn.env()}, turn.session),
-                    cwd=self.cwd,
+                    command,
+                    *args,
+                    env=env,
+                    cwd=spawn_cwd,
                     use_unstable_protocol=True,
                 )
             )
@@ -257,23 +280,48 @@ class AcpHarness:
                 client_capabilities=CAPABILITIES,
                 client_info=Implementation(name="bright-registry", version="0.1.0"),
             )
-            mcp_servers = self._mcp_servers(turn, trace_file)
             caps = init.agent_capabilities
             if turn.agent_session_id and caps and caps.load_session:
                 client.collecting = False
-                await conn.load_session(
-                    cwd=self.cwd,
-                    session_id=turn.agent_session_id,
-                    mcp_servers=mcp_servers,
-                )
-                client.collecting = True
-                return _Agent(stack, conn, client, turn.agent_session_id, trace_file), True
-            new = await conn.new_session(cwd=self.cwd, mcp_servers=mcp_servers)
+                try:
+                    await conn.load_session(
+                        cwd=cwd,
+                        session_id=turn.agent_session_id,
+                        mcp_servers=mcp_servers,
+                    )
+                    return _Agent(stack, conn, client, turn.agent_session_id, trace_file), True
+                except RequestError as e:
+                    # e.g. its sandbox was removed, and the agent's session with it
+                    log.warning("session %s: cannot load its agent session: %s", turn.session.id, e)
+                finally:
+                    client.collecting = True
+            new = await conn.new_session(cwd=cwd, mcp_servers=mcp_servers)
             turn.set_agent_session_id(new.session_id)
             return _Agent(stack, conn, client, new.session_id, trace_file), False
         except BaseException:
             await stack.aclose()
             raise
+
+    async def _sandboxed(
+        self,
+        turn: Turn,
+        session_env: Mapping[str, str],
+        mcp_servers: list[HttpMcpServer | McpServerStdio],
+        stack: AsyncExitStack,
+    ) -> tuple[str, list[str], dict[str, str], list[HttpMcpServer | McpServerStdio]]:
+        """Readies the session's sandbox and its egress proxy. The agent gets only the
+        harness's env: the session's own variables, e.g. GH_TOKEN, are placeholders
+        whose real values the proxy's credentials can name."""
+        session_id = turn.session.id
+        egress, visible = await self.sandbox.start(
+            session_id, mcp_servers, {**os.environ, **session_env}
+        )
+        stack.push_async_callback(egress.close)
+        env = _trace_env(
+            {**self.env, **{k: PLACEHOLDER for k in session_env}, **agent_env()}, turn.session
+        )
+        command, *args = self.sandbox.command(session_id, self.command, self.args, env)
+        return command, args, client_env(), visible
 
     def _env(self) -> dict[str, str]:
         inherited = {k: v for k, v in os.environ.items() if k not in self.withheld_env}

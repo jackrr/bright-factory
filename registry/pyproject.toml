@@ -6,6 +6,8 @@ requires-python = ">=3.13"
 dependencies = [
   "agent-client-protocol>=1.1",
   "bright-protocol",
+  "certifi",
+  "cryptography",
   "fastapi",
   "httpx",
   "mcp>=2",

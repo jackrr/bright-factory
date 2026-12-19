@@ -13,6 +13,26 @@ let
       --setenv=BRIGHT_REGISTRY_CONFIG=${configFile} \
       ${cfg.package}/bin/bright-registry "$@"
   '';
+
+  sandboxSocket = "/run/bright-sandbox/podman.sock";
+  harnesses = cfg.settings.harness or { };
+  unsandboxed = lib.attrNames (lib.filterAttrs (_: h: !(h ? sandbox)) harnesses);
+
+  sandboxUnit = {
+    path = [ "/run/wrappers" pkgs.podman pkgs.passt pkgs.fuse-overlayfs ];
+    serviceConfig = {
+      User = "bright-sandbox";
+      Group = "bright-sandbox";
+      RuntimeDirectory = "bright-sandbox";
+      RuntimeDirectoryMode = "0750";
+      RuntimeDirectoryPreserve = true;
+      Environment = [
+        "XDG_RUNTIME_DIR=/run/bright-sandbox"
+        "HOME=/var/lib/bright-sandbox"
+      ];
+      Delegate = true;
+    };
+  };
 in
 {
   options.services.bright-registry = {
@@ -105,9 +125,33 @@ in
       example = "/run/secrets/agent-linker";
       description = "SSH private key the jellyfin-mcp server links albums with, passed to the service as the credential agent-linker, at /run/credentials/bright-registry.service/agent-linker.";
     };
+
+    sandbox = {
+      enable = lib.mkEnableOption "agent sandboxes: a rootless podman, under its own user, that runs each session of a harness with `sandbox` settings in a container of its own";
+
+      images = lib.mkOption {
+        type = lib.types.attrsOf lib.types.package;
+        default = { };
+        example = lib.literalExpression ''
+          { agent = bright-factory.lib.sandboxImage pkgs { packages = [ pkgs.claude-agent-acp pkgs.gh ]; }; }
+        '';
+        description = "Streamed images (dockerTools.streamLayeredImage) loaded into the sandbox podman at boot and on every change, e.g. from lib.sandboxImage. A harness names one by its name and tag, e.g. localhost/bright-agent:latest.";
+      };
+    };
   };
 
-  config = lib.mkIf cfg.enable {
+  config = lib.mkIf cfg.enable (lib.mkMerge [ {
+    assertions = [
+      {
+        assertion = unsandboxed == [ ];
+        message = "services.bright-registry: harnesses ${lib.concatStringsSep ", " unsandboxed} have no `sandbox`; every agent runs sandboxed (see sandboxes/README.md).";
+      }
+      {
+        assertion = harnesses == { } || cfg.sandbox.enable;
+        message = "services.bright-registry: harnesses need services.bright-registry.sandbox.enable.";
+      }
+    ];
+
     services.bright-registry.settings.web_root = lib.mkIf (cfg.webPackage != null) (
       lib.mkDefault "${cfg.webPackage}"
     );
@@ -172,5 +216,65 @@ in
         SystemCallFilter = [ "@system-service" "~@privileged" "~@resources" ];
       };
     };
-  };
+  }
+  (lib.mkIf cfg.sandbox.enable {
+    services.bright-registry.settings.sandbox = {
+      url = lib.mkDefault "unix://${sandboxSocket}";
+    };
+
+    virtualisation.podman.enable = true;
+
+    users.users.bright-sandbox = {
+      isSystemUser = true;
+      group = "bright-sandbox";
+      # Room for 256 containers, each in a user namespace of its own (--userns=auto).
+      subUidRanges = [ { startUid = 1879048192; count = 16777216; } ];
+      subGidRanges = [ { startGid = 1879048192; count = 16777216; } ];
+      home = "/var/lib/bright-sandbox";
+      createHome = true;
+    };
+    users.groups.bright-sandbox = { };
+
+    # KillMode=process: containers outlive restarts of the API service.
+    systemd.services.bright-sandbox-podman = {
+      description = "Rootless podman for Bright Factory agent sandboxes";
+      wantedBy = [ "multi-user.target" ];
+      inherit (sandboxUnit) path;
+      serviceConfig = sandboxUnit.serviceConfig // {
+        ExecStart = "${pkgs.podman}/bin/podman system service --time=0 unix://${sandboxSocket}";
+        KillMode = "process";
+        UMask = "0007";
+        Restart = "on-failure";
+      };
+    };
+
+    systemd.services.bright-sandbox-images = {
+      description = "Load the Bright Factory sandbox images";
+      wantedBy = [ "multi-user.target" ];
+      after = [ "bright-sandbox-podman.service" ];
+      requires = [ "bright-sandbox-podman.service" ];
+      inherit (sandboxUnit) path;
+      serviceConfig = sandboxUnit.serviceConfig // {
+        Type = "oneshot";
+        RemainAfterExit = true;
+      };
+      script = lib.concatMapStrings (image: ''
+        ${image} | podman load
+      '') (lib.attrValues cfg.sandbox.images);
+    };
+
+    systemd.services.bright-registry = {
+      after = [ "bright-sandbox-images.service" ];
+      wants = [ "bright-sandbox-images.service" ];
+      path = [ pkgs.podman ];
+      serviceConfig = {
+        SupplementaryGroups = [ "bright-sandbox" ];
+        # Holds the egress sockets bind-mounted into running containers.
+        RuntimeDirectory = "bright-registry";
+        RuntimeDirectoryMode = "0755";
+        RuntimeDirectoryPreserve = true;
+      };
+    };
+  })
+  ]);
 }
