@@ -16,7 +16,9 @@ mcp = MCPServer(
         "XL half a day or more), then add_todo. To find todos, call search_todos with "
         "whatever filters fit the question (where the user is, how much time they have, "
         "what's due, what's important, what has sat a long time), as many times as "
-        "it takes, and use your judgement on what to suggest. To mark a todo done call "
+        "it takes, and use your judgement on what to suggest. search_todos returns no "
+        "descriptions: to read what todos say, or to plan work from them, pass their "
+        "identifiers to get_todos. To mark a todo done call "
         "complete_todo; to change it, update_todo. Both take its identifier, e.g. JAC-12. "
         "If a call fails, tell the user; never list todos you didn't get from these tools."
     ),
@@ -132,6 +134,20 @@ def update_todo(
 
 
 @mcp.tool()
+def get_todos(identifiers: list[str]) -> list[dict]:
+    """Read todos in full by identifier, e.g. ["JAC-12", "JAC-14"], whatever their
+    status: each with its description, labels other than contexts, parent, sub-issues
+    and comments (oldest first)."""
+    config, client = _get_context()
+    today = todos.today_for(client.team(config.team_key))
+    result = []
+    for identifier in identifiers:
+        issue = client.issue(identifier, detail=True)
+        result.append({**_todo_to_dict(todos.parse_todo(issue), today), **todos.details(issue)})
+    return result
+
+
+@mcp.tool()
 def complete_todo(identifier: str) -> dict:
     """Mark a todo done by its identifier, e.g. JAC-12."""
     config, client = _get_context()
@@ -164,7 +180,7 @@ def search_todos(
       no priority are left out.
     - statuses: status names, e.g. ["In Progress"].
     - created_before (YYYY-MM-DD): todos that have been open since before then.
-    - text: in the title.
+    - text: in the title or description.
     sort is due_date (soonest first, undated last), priority (highest first) or
     created (oldest first). Returns today's date in the team's timezone, how many
     todos matched, and up to limit of them, each with days_until_due (negative when

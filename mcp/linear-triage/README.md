@@ -8,7 +8,8 @@ MCP server that makes Linear the user's todo system: it captures todos as issues
 - `add_todo`: create an issue with a project, Context labels, a size, priority, due date and description.
 - `update_todo`: change any of those, the title or the status, by identifier (e.g. `JAC-12`). Contexts replace the todo's Context labels and leave its other labels alone; `clear_due_date` removes the due date.
 - `complete_todo`: move a todo to the team's Done status.
-- `search_todos`: open issues filtered by any mix of project, contexts, time available (size fits `max_minutes`, unsized kept unless `include_unsized` is false), due date range or presence, minimum priority, status, created before and title text; sorted by due date, priority or age. It returns today's date in the team's timezone, how many matched, and up to `limit` todos, each with `days_until_due` and `age_days`.
+- `search_todos`: open issues filtered by any mix of project, contexts, time available (size fits `max_minutes`, unsized kept unless `include_unsized` is false), due date range or presence, minimum priority, status, created before and text in the title or description; sorted by due date, priority or age. It returns today's date in the team's timezone, how many matched, and up to `limit` todos, each with `days_until_due` and `age_days`.
+- `get_todos`: todos in full by identifier, in any status: description, non-context labels, parent, sub-issues and comments.
 
 The server doesn't rank todos. Deciding what to do soon or right now is left to the agent, which can call `search_todos` with whatever filters fit the question, as many times as it needs.
 

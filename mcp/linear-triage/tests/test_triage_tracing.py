@@ -76,7 +76,7 @@ def test_tool_calls_are_spans_under_the_given_traceparent():
     server.shutdown()
 
     assert {t["name"] for t in replies[1]["result"]["tools"]} == {
-        "list_projects", "add_todo", "update_todo", "complete_todo", "search_todos"
+        "list_projects", "add_todo", "update_todo", "complete_todo", "search_todos", "get_todos"
     }
     assert replies[2]["result"]["isError"], replies[2]
     assert "LINEAR_CLIENT_ID and LINEAR_CLIENT_SECRET" in replies[2]["result"]["content"][0]["text"]
