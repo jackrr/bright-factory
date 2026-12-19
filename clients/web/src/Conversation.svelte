@@ -108,9 +108,15 @@
       if (archived) navigate("/");
     });
 
+  let queued = $state<{ id: string; text: string }[]>([]);
+  const waiting = $derived(
+    queued.filter((q) => !live?.messages.some((m) => m.message.id === q.id)),
+  );
+
   async function send(text: string) {
     const r = await api.send(id, [{ type: "text", text }]);
-    note = r.queued ? "Queued: it goes in when the current turn ends." : null;
+    if (r.queued) queued = [...queued, { id: r.message.id, text }];
+    note = null;
     pinned = true;
   }
 </script>
@@ -150,9 +156,6 @@
       </div>
       {#if !connected}<span class="offline">reconnecting…</span>{/if}
       <span class="chip chip-{session.status}">{session.status}</span>
-      {#if active}
-        <button class="link danger" onclick={halt}>Halt</button>
-      {/if}
       {#if traceUi && session.trace_id}
         <a
           class="link"
@@ -230,6 +233,22 @@
     {#if note}
       <button class="note" onclick={() => (note = null)}>{note}</button>
     {/if}
-    <Composer placeholder="Message {session.harness}" onSend={send} />
+    {#if waiting.length > 0}
+      <div class="queued">
+        {#each waiting as q (q.id)}
+          <p class="queued-text">{q.text}</p>
+        {/each}
+        <span class="meta">Queued: goes in when the current turn ends.</span>
+      </div>
+    {/if}
+    <Composer placeholder="Message {session.harness}" onSend={send}>
+      {#snippet actions()}
+        {#if waiting.length > 0}
+          <button type="button" class="secondary" onclick={halt}>Send now</button>
+        {:else if active}
+          <button type="button" class="secondary danger" onclick={halt}>Halt</button>
+        {/if}
+      {/snippet}
+    </Composer>
   </div>
 {/if}

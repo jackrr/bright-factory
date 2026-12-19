@@ -6,8 +6,14 @@ import pytest
 
 from movies.storage.db import connect
 from movies.storage.repository import Film, count_films, find_film, upsert_film
-from movies.tmdb.client import TmdbClient
-from movies.tools import add_to_watchlist, mark_watched, remove_from_watchlist, search_tmdb
+from movies.tmdb.client import TmdbClient, TmdbError
+from movies.tools import (
+    add_to_watchlist,
+    mark_watched,
+    remove_from_watchlist,
+    search_tmdb,
+    tmdb_details,
+)
 
 FIXTURES = Path(__file__).parent / "fixtures"
 PARASITE = 496243
@@ -105,3 +111,32 @@ def test_mark_watched_takes_film_off_watchlist(conn):
     assert film.is_liked is True
     assert film.watched_date == "2026-12-17"
     assert count_films(conn) == 1
+
+
+def test_tmdb_details_tells_films_apart(conn):
+    client = tmdb_client()
+    add_to_watchlist(conn, client, PARASITE)
+
+    [details] = tmdb_details(conn, client, [PARASITE])
+
+    assert details["title"] == "Parasite"
+    assert details["director"] == "Bong Joon-ho"
+    assert details["cast"]
+    assert details["is_watchlist"] is True
+
+
+@pytest.mark.parametrize(
+    ("key", "status", "message"),
+    [
+        ("", 200, "TMDB_API_KEY is not set"),
+        ("bad", 401, "rejected the movies server's TMDB_API_KEY"),
+        ("test-key", 503, "TMDB answered 503"),
+    ],
+)
+def test_tmdb_failures_say_why(conn, key, status, message):
+    transport = httpx.MockTransport(lambda request: httpx.Response(status, json={}))
+    http_client = httpx.Client(base_url="https://api.themoviedb.org/3", transport=transport)
+    client = TmdbClient(api_key=key, http_client=http_client)
+
+    with pytest.raises(TmdbError, match=message):
+        search_tmdb(conn, client, "Parasite")

@@ -8,6 +8,7 @@ from acp import InitializeResponse, NewSessionResponse, PromptResponse, run_agen
 from acp.schema import (
     AgentMessageChunk,
     AllowedOutcome,
+    ContentToolCallContent,
     ElicitationFormSessionMode,
     ElicitationSchema,
     PermissionOption,
@@ -48,6 +49,8 @@ class EchoAgent:
             for s in self.mcp[session_id]
         )
         texts = " / ".join(b.text for b in prompt)
+        if texts == "sleep":
+            await asyncio.sleep(0.3)
         if texts == "wait":
             await self.conn.session_update(
                 session_id,
@@ -112,7 +115,7 @@ class EchoAgent:
             )
         if texts == "code mode":
             code = "return await movies.search({query: 'Werwulf'})"
-            update = dict(session_update="tool_call_update", tool_call_id="t4", title="execute")
+            update = dict(session_update="tool_call_update", tool_call_id="t4")
             await self.conn.session_update(
                 session_id,
                 ToolCallStart(
@@ -138,6 +141,27 @@ class EchoAgent:
                             ]
                         },
                     },
+                ),
+            )
+        if texts.startswith("run "):
+            await self.conn.session_update(
+                session_id,
+                ToolCallStart(
+                    session_update="tool_call",
+                    tool_call_id="t5",
+                    title=texts.removeprefix("run "),
+                    kind="execute",
+                    status="in_progress",
+                ),
+            )
+            await self.conn.session_update(
+                session_id,
+                ToolCallProgress(
+                    session_update="tool_call_update",
+                    tool_call_id="t5",
+                    status="completed",
+                    content=[ContentToolCallContent(type="content", content=TextContentBlock(type="text", text="hosts"))],
+                    raw_output={"metadata": {"exit": 0}},
                 ),
             )
         if texts.startswith("read "):

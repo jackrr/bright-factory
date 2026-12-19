@@ -18,6 +18,8 @@ class Turn:
     issue_token: Callable[[], str]
     agent_session_id: str | None
     set_agent_session_id: Callable[[str], None]
+    note: str | None = None
+    """Told to the agent before the prompt, e.g. that it was sent mid-turn."""
 
 
 class Harness(Protocol):

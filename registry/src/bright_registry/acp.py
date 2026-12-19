@@ -1,9 +1,11 @@
+import asyncio
 import json
 import logging
 import os
+import re
 import shutil
 import tempfile
-from collections.abc import Awaitable, Callable, Mapping, Sequence
+from collections.abc import Awaitable, Callable, Collection, Mapping, Sequence
 from contextlib import AsyncExitStack
 from dataclasses import dataclass, field
 from typing import Any
@@ -17,6 +19,7 @@ from acp.schema import (
     AllowedOutcome,
     CancelElicitationResponse,
     ClientCapabilities,
+    ContentToolCallContent,
     CreateElicitationResponse,
     DeclineElicitationResponse,
     DeniedOutcome,
@@ -157,14 +160,24 @@ class AcpHarness:
     sessions_mcp_url: str | None = None
     mcp_servers: Sequence[HttpMcpServer | McpServerStdio] = ()
     instructions: str | None = None
+    withheld_env: Collection[str] = ()
+    """Variables of the registry's environment kept from the agent, e.g. secrets only
+    its MCP servers need."""
     _agents: dict[str, _Agent] = field(default_factory=dict, init=False)
+    _unprompted: dict[str, bool] = field(default_factory=dict, init=False)
+    """Sessions whose turn has not yet prompted the agent, and whether it was halted meanwhile."""
 
     async def run_turn(self, turn: Turn) -> None:
+        self._unprompted[turn.session.id] = False
         agent = self._agents.get(turn.session.id)
         fresh = False
         replay: list[Message] = []
         if agent is None:
-            agent, resumed = await self._start(turn)
+            try:
+                agent, resumed = await self._start(turn)
+            except BaseException:
+                del self._unprompted[turn.session.id]
+                raise
             self._agents[turn.session.id] = agent
             if not resumed:
                 fresh = True
@@ -177,16 +190,24 @@ class AcpHarness:
             agent.client.on_chunk = turn.emit_delta
 
             def on_tool_call(u: ToolCallStart | ToolCallProgress) -> None:
-                tool_spans.update(u)
-                turn.emit_tool_call(_tool_call_event(turn.session.id, u))
+                known = tool_spans.update(u)
+                turn.emit_tool_call(_tool_call_event(turn.session.id, u, known))
 
             agent.client.on_tool_call = on_tool_call
             agent.client.request_approval = turn.request_approval
             agent.client.ask = turn.ask
-            await agent.conn.prompt(
-                session_id=agent.acp_session_id,
-                prompt=_blocks(self.instructions if fresh else None, replay, turn.prompt),
+            prompt = asyncio.create_task(
+                agent.conn.prompt(
+                    session_id=agent.acp_session_id,
+                    prompt=_blocks(
+                        self.instructions if fresh else None, replay, turn.prompt, turn.note
+                    ),
+                )
             )
+            if self._unprompted.pop(turn.session.id):
+                await asyncio.sleep(0)  # the prompt goes out before the cancel
+                await agent.conn.cancel(session_id=agent.acp_session_id)
+            await prompt
         except BaseException:
             await self.close(turn.session.id)
             raise
@@ -200,7 +221,9 @@ class AcpHarness:
             turn.emit([TextPart(type="text", text=reply)])
 
     async def cancel(self, session_id: str) -> None:
-        if agent := self._agents.get(session_id):
+        if session_id in self._unprompted:
+            self._unprompted[session_id] = True
+        elif agent := self._agents.get(session_id):
             await agent.conn.cancel(session_id=agent.acp_session_id)
 
     async def close(self, session_id: str) -> None:
@@ -224,7 +247,7 @@ class AcpHarness:
                     client,
                     self.command,
                     *self.args,
-                    env=_trace_env({**os.environ, **self.env}, turn.session),
+                    env=_trace_env(self._env(), turn.session),
                     cwd=self.cwd,
                     use_unstable_protocol=True,
                 )
@@ -251,6 +274,10 @@ class AcpHarness:
         except BaseException:
             await stack.aclose()
             raise
+
+    def _env(self) -> dict[str, str]:
+        inherited = {k: v for k, v in os.environ.items() if k not in self.withheld_env}
+        return {**inherited, **self.env}
 
     def _mcp_servers(
         self, turn: Turn, trace_file: _TraceFile | None
@@ -290,6 +317,7 @@ class _ToolSpans:
     ):
         self.parent = parent
         self.open: dict[str, Span] = {}
+        self.calls: dict[str, ToolCallStart | ToolCallProgress] = {}
         self.on_span = on_span or (lambda ctx: None)
         self.on_span(parent)
 
@@ -297,7 +325,13 @@ class _ToolSpans:
         spans = list(self.open.values())
         self.on_span(trace.set_span_in_context(spans[-1], self.parent) if spans else self.parent)
 
-    def update(self, u: ToolCallStart | ToolCallProgress) -> None:
+    def update(self, u: ToolCallStart | ToolCallProgress) -> ToolCallStart | ToolCallProgress:
+        """Returns the call as known so far: an update carries only what changed."""
+        if known := self.calls.get(u.tool_call_id):
+            u = known.model_copy(
+                update={k: v for k in u.model_fields_set if (v := getattr(u, k)) is not None}
+            )
+        self.calls[u.tool_call_id] = u
         span = self.open.get(u.tool_call_id)
         if span is None:
             span = self.open[u.tool_call_id] = tracing.start(
@@ -323,12 +357,16 @@ class _ToolSpans:
         if u.raw_output is not None:
             span.set_attribute("gen_ai.tool.call.result", _json(u.raw_output))
             span.set_attribute("output.value", _json(u.raw_output))
+        if text := _content_text(u):
+            span.set_attribute("output.value", text)
+            span.set_attribute("output.mime_type", "text/plain")
         if u.status in ("completed", "failed"):
             if u.status == "failed":
                 span.set_status(StatusCode.ERROR)
             span.end()
             del self.open[u.tool_call_id]
             self._moved()
+        return u
 
     def end_all(self) -> None:
         for span in self.open.values():
@@ -337,9 +375,29 @@ class _ToolSpans:
 
 
 def _tool_name(u: ToolCallStart | ToolCallProgress) -> str | None:
-    """claude-agent-acp names the tool in _meta; other agents only give a title."""
+    """claude-agent-acp names the tool in _meta. opencode titles some calls with the
+    tool's name (question, execute) and others with what they do, e.g. a shell command."""
     meta = (u.field_meta or {}).get("claudeCode") or {}
-    return meta.get("toolName") or _title(u)
+    if name := meta.get("toolName"):
+        return name
+    if u.title and _TOOL_NAME.fullmatch(u.title):
+        return u.title
+    if u.kind == "execute":
+        return "shell"
+    return u.kind
+
+
+_TOOL_NAME = re.compile(r"[\w.-]+")
+
+
+def _content_text(u: ToolCallStart | ToolCallProgress) -> str:
+    """What the tool call showed, e.g. a shell command's output, which opencode puts
+    in content rather than raw_output."""
+    return "\n".join(
+        c.content.text
+        for c in u.content or []
+        if isinstance(c, ContentToolCallContent) and isinstance(c.content, TextContentBlock)
+    )
 
 
 def _title(u: ToolCallStart | ToolCallProgress) -> str | None:
@@ -403,9 +461,15 @@ def _action(tool_call: ToolCallUpdate) -> str:
     return tool_call.title or tool_call.name or tool_call.kind or tool_call.tool_call_id
 
 
-def _tool_call_event(session_id: str, u: ToolCallStart | ToolCallProgress) -> ToolCallEvent:
+def _tool_call_event(
+    session_id: str,
+    u: ToolCallStart | ToolCallProgress,
+    known: ToolCallStart | ToolCallProgress,
+) -> ToolCallEvent:
+    """What changed in this update; its title from all that is known of the call."""
+    retitled = {"title", "raw_input", "raw_output"} & u.model_fields_set
     fields = {
-        "title": _title(u),
+        "title": _title(known) if retitled else None,
         "kind": u.kind,
         "status": u.status and u.status.replace("_", "-"),
         "paths": u.locations and [loc.path for loc in u.locations],
@@ -419,7 +483,10 @@ def _tool_call_event(session_id: str, u: ToolCallStart | ToolCallProgress) -> To
 
 
 def _blocks(
-    instructions: str | None, replay: list[Message], prompt: list[Message]
+    instructions: str | None,
+    replay: list[Message],
+    prompt: list[Message],
+    note: str | None = None,
 ) -> list[TextContentBlock]:
     blocks = []
     if instructions:
@@ -432,5 +499,7 @@ def _blocks(
                 text=f"Transcript of this session so far:\n\n{transcript}",
             )
         )
+    if note:
+        blocks.append(TextContentBlock(type="text", text=note))
     blocks += [TextContentBlock(type="text", text=message_text(m)) for m in prompt]
     return blocks

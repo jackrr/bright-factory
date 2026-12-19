@@ -1,4 +1,5 @@
 import sqlite3
+from dataclasses import asdict
 from datetime import date
 
 from movies.storage.repository import Film, find_film, upsert_film
@@ -18,6 +19,23 @@ def search_tmdb(
                 "title": movie.get("title"),
                 "year": release_year(movie),
                 "overview": movie.get("overview"),
+                "is_watched": bool(film and film.is_watched),
+                "is_watchlist": bool(film and film.is_watchlist),
+            }
+        )
+    return results
+
+
+def tmdb_details(
+    conn: sqlite3.Connection, tmdb_client: TmdbClient, tmdb_ids: list[int]
+) -> list[dict]:
+    results = []
+    for tmdb_id in tmdb_ids:
+        metadata = fetch_metadata(tmdb_client, tmdb_id)
+        film = find_film(conn, tmdb_id)
+        results.append(
+            {
+                **asdict(metadata),
                 "is_watched": bool(film and film.is_watched),
                 "is_watchlist": bool(film and film.is_watchlist),
             }

@@ -102,16 +102,42 @@ async def test_acp_tool_calls_are_spans_under_the_turn(spans):
     await registry.idle()
     await registry.shutdown()
 
-    tool = one(spans, "execute_tool Read /etc/hosts")
+    tool = one(spans, "execute_tool read")
     turn = named(spans, "invoke_agent echo")[0]
     assert trace_of(tool) == s.trace_id
     assert tool.parent.span_id == turn.context.span_id
     assert tool.attributes["gen_ai.tool.call.id"] == "t2"
     assert tool.attributes["bright.tool.kind"] == "read"
+    assert tool.attributes["bright.tool.title"] == "Read /etc/hosts"
     assert not [s for s in spans.get_finished_spans() if s.name.startswith("acp.")]
 
     root = format_span_id(tracing.root_span_id(s.trace_id))
     assert replies(registry, s.id)[-1].endswith(f"00-{s.trace_id}-{root}-01")
+
+
+@pytest.mark.anyio
+async def test_a_shell_call_is_named_shell_and_keeps_its_output(spans):
+    registry = Registry(Store(), {"echo": echo_harness()})
+    registry.create_session(ME, harness="echo", task=[text("run cat /etc/hosts")])
+    await registry.idle()
+    await registry.shutdown()
+
+    tool = one(spans, "execute_tool shell")
+    assert tool.attributes["bright.tool.title"] == "cat /etc/hosts"
+    assert tool.attributes["output.value"] == "hosts"
+
+
+@pytest.mark.anyio
+async def test_a_code_mode_call_is_named_execute(spans):
+    registry = Registry(Store(), {"echo": echo_harness()})
+    registry.create_session(ME, harness="echo", task=[text("code mode")])
+    await registry.idle()
+    await registry.shutdown()
+
+    tool = one(spans, "execute_tool execute")
+    assert tool.attributes["bright.tool.title"] == (
+        'movies.search {"query": "Werwulf"}, movies.add (failed)'
+    )
 
 
 @pytest.mark.anyio

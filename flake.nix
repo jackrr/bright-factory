@@ -93,6 +93,9 @@
         env = {
           UV_PYTHON = python.interpreter;
           UV_PYTHON_DOWNLOADS = "never";
+          # matches @playwright/test in clients/web/package.json
+          PLAYWRIGHT_BROWSERS_PATH = "${pkgs.playwright-driver.browsers-chromium}";
+          PLAYWRIGHT_SKIP_VALIDATE_HOST_REQUIREMENTS = "true";
         };
         shellHook = ''
           unset PYTHONPATH

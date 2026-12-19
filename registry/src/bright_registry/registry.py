@@ -33,6 +33,12 @@ ME = None
 
 CLOSED = ("done", "failed")
 
+QUEUED = (
+    "[Sent while you were still working on your previous turn, before your last reply. "
+    "It may already be covered by what happened since.]"
+)
+INTERRUPTED = "[Sent to interrupt your previous turn, which was stopped early.]"
+
 
 class RegistryError(Exception):
     pass
@@ -69,6 +75,7 @@ class Registry:
         self._asks: dict[str, asyncio.Future[str | None]] = {}
         self._closing: set[asyncio.Task] = set()
         self._turn_contexts: dict[str, context.Context] = {}
+        self._halted: set[str] = set()
 
     def resume(self) -> None:
         """Wakes every session with mail left over from a previous run."""
@@ -336,6 +343,7 @@ class Registry:
         for s in self.tree(session_id):
             if not self.busy(s.id):
                 continue
+            self._halted.add(s.id)
             await self.harnesses[s.harness].cancel(s.id)
             for approval_id, a in list(self._approvals.items()):
                 if a.session_id == s.id and not a.decision.done():
@@ -385,6 +393,7 @@ class Registry:
                 links=woken_by,
                 attributes=tracing.session_attributes(s),
             ):
+                note = None
                 while True:
                     ids, events = self.store.take_mailbox(session_id)
                     if not ids:
@@ -393,7 +402,7 @@ class Registry:
                         self.bus.publish(message_event(e.seq, e.message))
                     self._set_status(session_id, "working")
                     try:
-                        await self._turn(session_id, [e.message for e in events])
+                        await self._turn(session_id, [e.message for e in events], note)
                     except asyncio.CancelledError:
                         raise
                     except Exception:
@@ -402,15 +411,20 @@ class Registry:
                         self._set_status(session_id, "failed")
                         return
                     self.store.ack_mailbox(ids)
+                    note = INTERRUPTED if session_id in self._halted else QUEUED
+                    self._halted.discard(session_id)
         finally:
             del self._turns[session_id]
+            self._halted.discard(session_id)
             s = self.session(session_id)
             if s.status.root in CLOSED:
                 self._release(s)
             else:
                 self._settle(session_id)
 
-    async def _turn(self, session_id: str, prompt: list[Message]) -> None:
+    async def _turn(
+        self, session_id: str, prompt: list[Message], note: str | None = None
+    ) -> None:
         session = self.session(session_id)
         prompt_ids = {m.id for m in prompt}
         replies: list[str] = []
@@ -441,6 +455,7 @@ class Registry:
             set_agent_session_id=lambda a: self.store.set_agent_session_id(
                 session_id, a
             ),
+            note=note,
         )
         with tracing.span(
             f"invoke_agent {session.harness}",

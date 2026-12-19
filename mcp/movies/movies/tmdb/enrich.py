@@ -9,6 +9,7 @@ MAX_CAST_MEMBERS = 10
 class TmdbMetadata:
     tmdb_id: int
     title: str | None = None
+    overview: str | None = None
     year: int | None = None
     genres: list[str] = field(default_factory=list)
     director: str | None = None
@@ -34,6 +35,7 @@ def fetch_metadata(client: TmdbClient, tmdb_id: int) -> TmdbMetadata:
     return TmdbMetadata(
         tmdb_id=tmdb_id,
         title=details.get("title"),
+        overview=details.get("overview"),
         year=release_year(details),
         genres=genres,
         director=director,

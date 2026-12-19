@@ -5,11 +5,11 @@ from pathlib import Path
 
 import pytest
 from acp.schema import HttpMcpServer, McpServerStdio
-from bright_protocol import MessageEvent, TextPart, ToolCallEvent
+from bright_protocol import MessageEvent, SessionEvent, TextPart, ToolCallEvent
 
 from bright_registry.acp import AcpHarness
 from bright_registry.harness import message_text
-from bright_registry.registry import ME, Registry
+from bright_registry.registry import INTERRUPTED, ME, QUEUED, Registry
 from bright_registry.store import Store
 
 pytestmark = pytest.mark.anyio
@@ -186,6 +186,65 @@ async def test_halt_cancels_the_agent_turn():
     assert replies(registry, s.id) == ["partial"]
     assert registry.session(s.id).status.root == "idle"
     await registry.shutdown()
+
+
+async def test_mail_sent_mid_turn_is_marked_as_sent_mid_turn():
+    registry = Registry(Store(), {"echo": echo_harness()})
+    s = registry.create_session(ME, harness="echo")
+    with registry.bus.subscribe() as live:
+        registry.send(ME, s.id, [TextPart(type="text", text="sleep")])
+        async for event in live:
+            if isinstance(event, SessionEvent) and event.session.status.root == "working":
+                break
+    registry.send(ME, s.id, [TextPart(type="text", text="hi")])
+    await registry.idle()
+    await registry.shutdown()
+
+    assert replies(registry, s.id)[-1] == f"[sessions:Bearer ] {QUEUED} / hi"
+
+
+async def test_mail_that_halted_a_turn_is_marked_as_an_interruption():
+    registry = Registry(Store(), {"echo": echo_harness()})
+    s = registry.create_session(ME, harness="echo")
+    with registry.bus.subscribe() as live:
+        registry.send(ME, s.id, [TextPart(type="text", text="wait")])
+        async for event in live:
+            if getattr(event, "text", None) == "partial":
+                break
+    registry.send(ME, s.id, [TextPart(type="text", text="hi")])
+    await registry.halt(s.id)
+    await registry.idle()
+
+    assert replies(registry, s.id)[-1] == f"[sessions:Bearer ] {INTERRUPTED} / hi"
+    await registry.shutdown()
+
+
+async def test_halting_while_the_agent_starts_still_stops_the_turn():
+    registry = Registry(Store(), {"echo": echo_harness()})
+    with registry.bus.subscribe() as live:
+        s = registry.create_session(ME, harness="echo", task=[TextPart(type="text", text="wait")])
+        async for event in live:
+            if isinstance(event, SessionEvent) and event.session.status.root == "working":
+                break
+    registry.send(ME, s.id, [TextPart(type="text", text="hi")])
+    await registry.halt(s.id)
+    await asyncio.wait_for(registry.idle(), 10)
+
+    assert replies(registry, s.id)[-1] == f"[sessions:Bearer ] {INTERRUPTED} / hi"
+    await registry.shutdown()
+
+
+async def test_withheld_variables_stay_out_of_the_agent_environment(monkeypatch):
+    monkeypatch.setenv("TMDB_API_KEY", "secret")
+    harness = echo_harness()
+    harness.sessions_mcp_url = None
+    harness.withheld_env = ["TMDB_API_KEY"]
+    registry = Registry(Store(), {"echo": harness})
+    s = registry.create_session(ME, harness="echo", task=[TextPart(type="text", text="env TMDB_API_KEY")])
+    await registry.idle()
+    await registry.shutdown()
+
+    assert replies(registry, s.id) == ["[] "]
 
 
 async def test_gives_the_agent_configured_mcp_servers():

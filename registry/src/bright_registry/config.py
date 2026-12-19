@@ -46,6 +46,8 @@ def load(env: dict[str, str] = os.environ) -> Config:
     args = []
     cwd = "/srv/work"
     env = { }
+    pass_env = []  # agents get the registry's environment, less what [mcp.*] pass_env
+                   # names; list a variable here to give it to this harness's agents too
 
     [tracing]
     endpoint = "http://127.0.0.1:6007/v1/traces"  # OTLP/HTTP, e.g. Phoenix
@@ -63,7 +65,8 @@ def load(env: dict[str, str] = os.environ) -> Config:
     command = "movies"
     args = []
     env = { }
-    pass_env = ["TMDB_API_KEY"]  # copied from the registry's environment
+    pass_env = ["TMDB_API_KEY"]  # copied from the registry's environment, and kept
+                                 # from the agents' own
 
     [mcp.graphiti]  # an HTTP MCP server, given to every harness's agents too
     url = "http://127.0.0.1:8000/mcp"
@@ -77,6 +80,7 @@ def load(env: dict[str, str] = os.environ) -> Config:
     mcp_servers = [
         _mcp_server(name, m, env, tracing) for name, m in raw.get("mcp", {}).items()
     ]
+    mcp_secrets = {k for m in raw.get("mcp", {}).values() for k in m.get("pass_env", [])}
     harnesses = {
         name: AcpHarness(
             command=h["command"],
@@ -86,6 +90,7 @@ def load(env: dict[str, str] = os.environ) -> Config:
             sessions_mcp_url=h.get("sessions_mcp_url", mcp_url),
             mcp_servers=mcp_servers,
             instructions=raw.get("instructions"),
+            withheld_env=mcp_secrets - set(h.get("pass_env", [])),
         )
         for name, h in raw.get("harness", {}).items()
     }

@@ -1,5 +1,6 @@
 import atexit
 import json
+import logging
 import os
 from typing import Any
 
@@ -27,6 +28,19 @@ def setup(server: MCPServer) -> None:
         context.attach(_extract(traceparent))
     server.middleware.insert(0, _follow_agent)
     server.middleware.append(_record_tool_io)
+    logging.getLogger("mcp.server.mcpserver").addHandler(_RecordException())
+
+
+class _RecordException(logging.Handler):
+    """The SDK hides a crashed tool's exception from the client and only logs it:
+    put it on the tools/call span too."""
+
+    def emit(self, record: logging.LogRecord) -> None:
+        if record.exc_info and record.exc_info[1]:
+            exc = record.exc_info[1].__cause__ or record.exc_info[1]
+            span = trace.get_current_span()
+            span.record_exception(exc)
+            span.set_status(trace.StatusCode.ERROR, f"{type(exc).__name__}: {exc}")
 
 
 async def _follow_agent(ctx: ServerRequestContext[Any, Any], call_next: CallNext) -> HandlerResult:

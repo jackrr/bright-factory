@@ -52,6 +52,7 @@ button {
 }
 button:disabled { opacity: 0.5; cursor: default; }
 button.secondary { background: var(--border); color: var(--text); }
+button.secondary.danger { color: var(--failed); }
 button.link, a.link { background: none; color: var(--accent); padding: 0.25rem 0.5rem; font-weight: 500; }
 button.link.danger { color: var(--failed); }
 
@@ -230,12 +231,23 @@ code { font-size: 0.85em; }
   text-align: left;
 }
 
+.queued {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  padding: 0.5rem 1rem;
+  border-top: 1px solid var(--border);
+  font-size: 0.85rem;
+}
+.queued-text { margin: 0; white-space: pre-wrap; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+
 .composer {
   padding: 0.6rem 0.75rem calc(env(safe-area-inset-bottom) + 0.6rem);
   border-top: 1px solid var(--border);
   background: var(--bg);
 }
 .composer-row { display: flex; gap: 0.5rem; align-items: flex-end; }
+.composer-row button { white-space: nowrap; }
 .composer textarea { resize: none; field-sizing: content; max-height: 10rem; }
 .harness { display: flex; align-items: center; gap: 0.4rem; margin-bottom: 0.5rem; }
 .harness select {

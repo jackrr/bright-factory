@@ -32,4 +32,12 @@ npm run check                               # svelte-check (types and a11y)
 npm run build                               # svelte-check, then vite build into dist/
 ```
 
+### End-to-end tests
+
+```sh
+npm run e2e    # Playwright, in the dev shell
+```
+
+`e2e/registry.sh` starts a fresh registry whose only harness is the test echo agent (`registry/tests/echo_agent.py`), and Playwright runs Vite against it, on a phone-sized Chromium. Specs take screenshots with the `shot` fixture into `e2e/screenshots/<spec>/`. The dev shell provides Chromium through `PLAYWRIGHT_BROWSERS_PATH`; keep `@playwright/test` at the version of nixpkgs' `playwright-driver`.
+
 `@bright-factory/protocol` resolves to `protocol/typescript/src` through a Vite alias and a tsconfig path.
