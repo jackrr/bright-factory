@@ -346,3 +346,41 @@ def test_update_refuses_a_due_date_and_clearing_it():
 
     with pytest.raises(LinearError, match="not both"):
         update(client, TEAM, "JAC-200", due_date="2026-12-24", clear_due_date=True)
+
+
+def test_issue_detail_reads_description_labels_children_and_comments():
+    from linear_triage.todos import details
+
+    detailed = issue(
+        "JAC-58",
+        description="One list for work and home.",
+        labels={
+            "nodes": [
+                {"id": "label-feature", "name": "Feature", "parent": None},
+                {"id": "label-home", "name": "home", "parent": {"name": "Context"}},
+            ]
+        },
+        parent={"identifier": "JAC-50", "title": "Music"},
+        children={"nodes": [{"identifier": "JAC-59", "title": "Sync", "state": {"name": "Todo"}}]},
+        comments={
+            "nodes": [
+                {"body": "later", "createdAt": "2026-12-18T10:00:00.000Z", "user": {"name": "Jack"}},
+                {"body": "first", "createdAt": "2026-12-17T10:00:00.000Z", "user": None},
+            ]
+        },
+    )
+    client, requests = linear(lambda body: {"data": {"issue": detailed}})
+
+    result = details(client.issue("JAC-58", detail=True))
+
+    assert "comments(" in requests[0]["query"]
+    assert result == {
+        "description": "One list for work and home.",
+        "labels": ["Feature"],
+        "parent": {"identifier": "JAC-50", "title": "Music"},
+        "sub_issues": [{"identifier": "JAC-59", "title": "Sync", "status": "Todo"}],
+        "comments": [
+            {"author": None, "created": "2026-12-17", "body": "first"},
+            {"author": "Jack", "created": "2026-12-18", "body": "later"},
+        ],
+    }

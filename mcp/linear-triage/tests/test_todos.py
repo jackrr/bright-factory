@@ -139,3 +139,10 @@ def test_open_projects_skips_finished():
     }
 
     assert open_projects(team) == [{"name": "Home", "description": ""}]
+
+
+def test_text_matches_description():
+    playlist = todo("JAC-1", title="Auto playlists", description="Pull from Jellyfin tags")
+    other = todo("JAC-2", title="Fix the gate")
+
+    assert ids(search([playlist, other], text="jellyfin")) == ["JAC-1"]

@@ -30,11 +30,13 @@ class Todo:
     priority: str | None
     due_date: date | None
     created: date
+    description: str | None = None
 
 
 def parse_todo(issue: dict[str, Any]) -> Todo:
     labels = issue.get("labels", {}).get("nodes", [])
     return Todo(
+        description=issue.get("description"),
         identifier=issue["identifier"],
         title=issue["title"],
         url=issue["url"],
@@ -100,7 +102,7 @@ def search(
             return False
         if created_before and t.created > created_before:
             return False
-        if text and text.lower() not in t.title.lower():
+        if text and text.lower() not in f"{t.title}\n{t.description or ''}".lower():
             return False
         return True
 
@@ -120,6 +122,32 @@ _SORT_KEYS = {
     "priority": lambda t: (_priority_rank(t), t.due_date is None, t.due_date or date.max, _number(t)),
     "created": lambda t: (t.created, _number(t)),
 }
+
+
+def details(issue: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "description": issue.get("description") or "",
+        "labels": [
+            label["name"]
+            for label in issue.get("labels", {}).get("nodes", [])
+            if (label.get("parent") or {}).get("name") != CONTEXT_GROUP
+        ],
+        "parent": issue.get("parent"),
+        "sub_issues": [
+            {"identifier": c["identifier"], "title": c["title"], "status": c["state"]["name"]}
+            for c in (issue.get("children") or {}).get("nodes", [])
+        ],
+        "comments": [
+            {
+                "author": (c.get("user") or {}).get("name"),
+                "created": datetime.fromisoformat(c["createdAt"]).date().isoformat(),
+                "body": c["body"],
+            }
+            for c in sorted(
+                (issue.get("comments") or {}).get("nodes", []), key=lambda c: c["createdAt"]
+            )
+        ],
+    }
 
 
 def open_projects(team: dict[str, Any]) -> list[dict[str, Any]]:

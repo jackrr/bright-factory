@@ -20,6 +20,7 @@ ISSUE_FIELDS = """
   estimate
   dueDate
   createdAt
+  description
   state { name type }
   project { name }
   labels(first: 20) { nodes { id name parent { name } } }
@@ -58,6 +59,17 @@ query OpenIssues($key: String!, $after: String) {{
 ISSUE_QUERY = f"""
 query Issue($id: String!) {{
   issue(id: $id) {{ {ISSUE_FIELDS} }}
+}}
+"""
+
+ISSUE_DETAIL_QUERY = f"""
+query IssueDetail($id: String!) {{
+  issue(id: $id) {{
+    {ISSUE_FIELDS}
+    parent {{ identifier title }}
+    children(first: 50) {{ nodes {{ identifier title state {{ name }} }} }}
+    comments(first: 50) {{ nodes {{ body createdAt user {{ name }} }} }}
+  }}
 }}
 """
 
@@ -187,9 +199,10 @@ class LinearClient:
             raise LinearError("Linear did not create the issue")
         return result["issue"]
 
-    def issue(self, identifier: str) -> dict[str, Any]:
+    def issue(self, identifier: str, detail: bool = False) -> dict[str, Any]:
         try:
-            issue = self._query(ISSUE_QUERY, {"id": identifier})["issue"]
+            query = ISSUE_DETAIL_QUERY if detail else ISSUE_QUERY
+            issue = self._query(query, {"id": identifier})["issue"]
         except LinearError as e:
             raise LinearError(f"no Linear issue {identifier}: {e}") from e
         if issue is None:
