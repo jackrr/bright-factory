@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from bright_protocol import (
     AnswerPart,
     ApprovalPart,
+    LinkPart,
     Message,
     MessageEvent,
     Part,
@@ -256,6 +257,13 @@ class Registry:
         if q is None:
             raise NotFound(question_id)
         return q
+
+    def share_link(
+        self, caller: str, url: str, title: str | None = None, kind: str | None = None
+    ) -> Message:
+        self._open_caller(caller)
+        link = LinkPart(type="link", url=url, title=title, kind=kind)
+        return self._append(caller, "agent", [link], sender_id=caller)
 
     def answer(self, caller: str | None, question_id: str, text: str) -> Message:
         q = self.question(question_id)

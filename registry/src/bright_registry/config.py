@@ -39,7 +39,9 @@ def load(env: dict[str, str] = os.environ) -> Config:
     sessions_mcp_url = "http://127.0.0.1:8100/mcp"
     web_url = "https://bright.example"  # the browser client, for push deep links
     web_root = "/path/to/clients/web/dist"  # the built browser client, served at /
-    default_harness = "claude-code"  # default: the first [harness.*]
+    default_harness = "claude-code-sonnet"  # default: the first [harness.*] entry
+
+    # Each harness with models becomes one entry per model, named {harness}-{model}.
 
     [harness.claude-code]
     command = "claude-agent-acp"
@@ -48,6 +50,8 @@ def load(env: dict[str, str] = os.environ) -> Config:
     env = { }
     pass_env = []  # agents get the registry's environment, less what [mcp.*] pass_env
                    # names; list a variable here to give it to this harness's agents too
+    models = ["sonnet", "opus"]  # optional
+    model_env = "ANTHROPIC_MODEL"  # the variable that names each entry's model; this is the default
 
     [tracing]
     endpoint = "http://127.0.0.1:6007/v1/traces"  # OTLP/HTTP, e.g. Phoenix
@@ -81,19 +85,23 @@ def load(env: dict[str, str] = os.environ) -> Config:
         _mcp_server(name, m, env, tracing) for name, m in raw.get("mcp", {}).items()
     ]
     mcp_secrets = {k for m in raw.get("mcp", {}).values() for k in m.get("pass_env", [])}
-    harnesses = {
-        name: AcpHarness(
-            command=h["command"],
-            args=h.get("args", []),
-            cwd=h.get("cwd", os.getcwd()),
-            env=h.get("env", {}),
-            sessions_mcp_url=h.get("sessions_mcp_url", mcp_url),
-            mcp_servers=mcp_servers,
-            instructions=raw.get("instructions"),
-            withheld_env=mcp_secrets - set(h.get("pass_env", [])),
-        )
-        for name, h in raw.get("harness", {}).items()
-    }
+    harnesses: dict[str, AcpHarness] = {}
+    for name, h in raw.get("harness", {}).items():
+        for model in h.get("models") or [None]:
+            entry = f"{name}-{model}" if model else name
+            if entry in harnesses:
+                raise ValueError(f"harness entry {entry!r} is configured twice")
+            model_env = {h.get("model_env", "ANTHROPIC_MODEL"): model} if model else {}
+            harnesses[entry] = AcpHarness(
+                command=h["command"],
+                args=h.get("args", []),
+                cwd=h.get("cwd", os.getcwd()),
+                env={**h.get("env", {}), **model_env},
+                sessions_mcp_url=h.get("sessions_mcp_url", mcp_url),
+                mcp_servers=mcp_servers,
+                instructions=raw.get("instructions"),
+                withheld_env=mcp_secrets - set(h.get("pass_env", [])),
+            )
     default = raw.get("default_harness", next(iter(harnesses), None))
     if default is not None and default not in harnesses:
         raise ValueError(f"default_harness {default!r} is not a configured harness")

@@ -53,6 +53,7 @@ def test_needs_a_session_token(client, registry):
         "list_children",
         "ask_parent",
         "answer_child",
+        "share_link",
     }
 
 
@@ -163,3 +164,24 @@ def test_a_top_level_question_goes_to_me(client, registry):
     client.portal.call(registry.answer, ME, q, "the early one")
     idle(client, registry)
     assert statuses(registry, s.id) == ["idle"]
+
+
+def test_share_link_posts_a_link_in_the_callers_conversation(client, registry):
+    s, token = agent_session(client, registry)
+    m = ok(
+        client,
+        token,
+        "share_link",
+        url="https://jf.test/p/1",
+        title="Rainy day",
+        kind="jellyfin-playlist",
+    )
+
+    link = registry.transcript(s.id)[-1].message
+    assert link.id == m["id"] and link.role.root == "agent" and link.sender_id == s.id
+    assert link.parts[0].root.model_dump(mode="json") == {
+        "type": "link",
+        "url": "https://jf.test/p/1",
+        "title": "Rainy day",
+        "kind": "jellyfin-playlist",
+    }
