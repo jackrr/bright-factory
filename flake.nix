@@ -43,7 +43,10 @@
     in
     {
       packages.${system} = rec {
-        registry = pythonSet.mkVirtualEnv "bright-registry-env" { bright-registry = [ ]; };
+        registry = pythonSet.mkVirtualEnv "bright-registry-env" {
+          bright-registry = [ ];
+          bright-assistant = [ ];
+        };
         movies = pythonSet.mkVirtualEnv "movies-env" { movies = [ ]; };
         linear-triage = pythonSet.mkVirtualEnv "linear-triage-env" { linear-triage = [ ]; };
         protocol-types = protocolTypes;

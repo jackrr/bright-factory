@@ -123,3 +123,72 @@ command = "movies"
         "OTEL_SERVICE_NAME": "movies",
         "OTEL_RESOURCE_ATTRIBUTES": "openinference.project.name=bright-factory",
     }
+
+
+def test_models_expand_a_harness_into_one_entry_per_model(tmp_path):
+    cfg = load(
+        tmp_path,
+        """
+[harness.claude-code]
+command = "claude-agent-acp"
+models = ["sonnet", "opus"]
+env = { FOO = "1" }
+
+[harness.opencode]
+command = "opencode"
+models = ["local"]
+model_env = "OPENCODE_MODEL"
+""",
+    )
+
+    assert list(cfg.harnesses) == ["claude-code-sonnet", "claude-code-opus", "opencode-local"]
+    assert cfg.harnesses["claude-code-opus"].env == {"FOO": "1", "ANTHROPIC_MODEL": "opus"}
+    assert cfg.harnesses["opencode-local"].env == {"OPENCODE_MODEL": "local"}
+    assert cfg.default_harness == "claude-code-sonnet"
+
+
+def test_deepagents_harnesses_share_the_gateway_and_checkpoints(tmp_path):
+    from bright_assistant import DeepAgentHarness
+
+    path = tmp_path / "registry.toml"
+    path.write_text(
+        """
+default_harness = "assistant-local"
+
+[gateway]
+url = "http://gateway.test/v1"
+
+[harness.assistant]
+type = "deepagents"
+models = ["local", "sonnet"]
+
+[harness.coder]
+type = "deepagents"
+models = ["local"]
+approve = []
+cwd = "/srv/work"
+
+[harness.claude-code]
+command = "claude-agent-acp"
+"""
+    )
+    cfg = config.load(
+        {"BRIGHT_REGISTRY_CONFIG": str(path), "STATE_DIRECTORY": str(tmp_path), "GATEWAY_API_KEY": "k"}
+    )
+
+    names = ["assistant-local", "assistant-sonnet", "coder-local", "claude-code"]
+    assert list(cfg.harnesses) == names
+    assistant, coder = cfg.harnesses["assistant-sonnet"], cfg.harnesses["coder-local"]
+    assert isinstance(assistant, DeepAgentHarness)
+    assert assistant.model == "sonnet" and assistant.profile.backend == "scratch"
+    assert assistant.gateway.api_key == "k"
+    assert assistant.checkpoints is coder.checkpoints
+    assert assistant.checkpoints.path == tmp_path / "checkpoints.db"
+    assert coder.profile.backend == "shell" and coder.profile.approve == ()
+    assert coder.cwd == "/srv/work"
+    assert list(assistant.harnesses) == names
+
+
+def test_deepagents_harnesses_need_models(tmp_path):
+    with pytest.raises(ValueError, match="needs models"):
+        load(tmp_path, '[harness.assistant]\ntype = "deepagents"\n')
