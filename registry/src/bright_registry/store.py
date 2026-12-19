@@ -77,6 +77,7 @@ CREATE TABLE IF NOT EXISTS loop_runs (
   key TEXT NOT NULL,
   session_id TEXT NOT NULL UNIQUE REFERENCES sessions(id),
   event TEXT NOT NULL,
+  concurrency TEXT,
   PRIMARY KEY (loop, key)
 );
 
@@ -130,6 +131,9 @@ class Store:
             self.db.execute(
                 "ALTER TABLE sessions ADD COLUMN archived INTEGER NOT NULL DEFAULT 0"
             )
+        columns = {r["name"] for r in self.db.execute("PRAGMA table_info(loop_runs)")}
+        if "concurrency" not in columns:
+            self.db.execute("ALTER TABLE loop_runs ADD COLUMN concurrency TEXT")
 
     def close(self) -> None:
         self.db.close()
@@ -410,10 +414,22 @@ class Store:
             is not None
         )
 
-    def insert_loop_run(self, loop: str, key: str, session_id: str, event: str) -> None:
+    def loop_run_sessions(self, loop: str, concurrency: str) -> list[str]:
+        return [
+            r[0]
+            for r in self.db.execute(
+                "SELECT session_id FROM loop_runs WHERE loop = ? AND concurrency = ?",
+                (loop, concurrency),
+            )
+        ]
+
+    def insert_loop_run(
+        self, loop: str, key: str, session_id: str, event: str, concurrency: str | None = None
+    ) -> None:
         self.db.execute(
-            "INSERT INTO loop_runs (loop, key, session_id, event) VALUES (?, ?, ?, ?)",
-            (loop, key, session_id, event),
+            "INSERT INTO loop_runs (loop, key, session_id, event, concurrency) "
+            "VALUES (?, ?, ?, ?, ?)",
+            (loop, key, session_id, event, concurrency),
         )
 
     def loop_runs(self, loop: str, limit: int) -> list[tuple[str, str]]:

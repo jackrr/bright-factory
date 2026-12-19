@@ -26,6 +26,7 @@ const loops = {
           event: "pull_request.opened",
           match: { draft: "^false$", association: "^(OWNER|MEMBER|COLLABORATOR)$" },
           dedup: "{repo}#{number}",
+          concurrency: "{repo}#{number}",
         },
         { event: "issue_comment.created", match: { body: "^\\s*/review\\b" }, dedup: "{id}" },
       ],
@@ -43,6 +44,7 @@ test("loops", async ({ page, shot }) => {
   await page.getByRole("link", { name: "Loops" }).click();
   await expect(page.getByRole("heading", { name: "code-review" })).toBeVisible();
   await expect(page.getByText("acme/widgets#12")).toBeVisible();
+  await expect(page.getByText("one at a time per")).toBeVisible();
   await shot("list");
   await page.getByText("Prompt").click();
   await expect(page.getByText("Review the pull request.")).toBeVisible();

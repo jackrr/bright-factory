@@ -28,6 +28,12 @@ class Trigger(BaseModel):
         description="Template over the event's fields: an event whose key this loop "
         "has already run for starts no session. E.g. {repo}#{number} runs once per PR.",
     )
+    concurrency: str | None = Field(
+        default=None,
+        description="Template like dedup: an event starts no session while a session this "
+        "loop started for the same key has a turn running. E.g. {repo}#{number} runs one "
+        "session per PR at a time.",
+    )
 
 
 class Loop(BaseModel):
@@ -105,9 +111,10 @@ def validate(loop: Loop, harnesses: Collection[str], sources: Mapping[str, Sourc
                 re.compile(pattern)
             except re.error as e:
                 raise RegistryError(f"bad regex for {name!r}: {e}") from e
-        for _, name, spec, conversion in string.Formatter().parse(t.dedup):
-            if name is not None and (name not in known or spec or conversion):
-                raise RegistryError(f"dedup may only name event fields, not {name!r}")
+        for label, template in (("dedup", t.dedup), ("concurrency", t.concurrency or "")):
+            for _, name, spec, conversion in string.Formatter().parse(template):
+                if name is not None and (name not in known or spec or conversion):
+                    raise RegistryError(f"{label} may only name event fields, not {name!r}")
 
 
 class Loops:
@@ -173,8 +180,14 @@ class Loops:
             trigger = next((t for t in loop.triggers if _matches(t, event)), None)
             if trigger is None:
                 continue
-            key = trigger.dedup.format_map(_Blank(event.fields))
+            fields = _Blank(event.fields)
+            key = trigger.dedup.format_map(fields)
             if self.store.has_loop_run(loop.name, key):
+                continue
+            concurrency = trigger.concurrency and trigger.concurrency.format_map(fields)
+            if concurrency and any(
+                map(self.registry.busy, self.store.loop_run_sessions(loop.name, concurrency))
+            ):
                 continue
             try:
                 s = self.registry.create_session(
@@ -187,7 +200,7 @@ class Loops:
             except RegistryError:
                 log.exception("loop %s could not start a session", loop.name)
                 continue
-            self.store.insert_loop_run(loop.name, key, s.id, event.to_json())
+            self.store.insert_loop_run(loop.name, key, s.id, event.to_json(), concurrency)
             started.append(s)
         return started
 

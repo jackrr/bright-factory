@@ -1,4 +1,5 @@
 import json
+import sqlite3
 import tomllib
 from datetime import timedelta
 from pathlib import Path
@@ -87,6 +88,33 @@ async def test_dedup_key_runs_a_loop_once_per_key(loops):
     assert len(loops.handle(event(type="comment", id="c2", body="/review please"))) == 1
 
 
+async def test_concurrency_key_runs_one_open_session_at_a_time(loops):
+    loops.save(
+        REVIEW.model_copy(
+            update={
+                "triggers": [
+                    t.model_copy(update={"concurrency": "{repo}#{number}"})
+                    for t in REVIEW.triggers
+                ]
+            }
+        )
+    )
+    assert len(loops.handle(event(id="a", draft="false"))) == 1
+    assert loops.handle(event(type="comment", id="c1", body="/review")) == []
+    assert len(loops.handle(event(type="comment", id="c2", body="/review", number="8"))) == 1
+
+    await loops.registry.idle()
+    assert len(loops.handle(event(type="comment", id="c3", body="/review"))) == 1
+
+
+def test_store_adds_the_concurrency_column_to_old_loop_runs(tmp_path):
+    db = sqlite3.connect(tmp_path / "r.db")
+    db.execute("CREATE TABLE loop_runs (loop TEXT, key TEXT, session_id TEXT, event TEXT)")
+    db.close()
+    store = Store(tmp_path / "r.db")
+    assert store.loop_run_sessions("review", "o/r#7") == []
+
+
 async def test_events_from_before_the_loop_are_ignored(loops):
     assert loops.handle(event(at=now() - timedelta(days=1), draft="false")) == []
 
@@ -129,6 +157,7 @@ async def test_harness_and_model_come_from_the_loop(loops):
         ({"triggers": [Trigger(event="opened", match={"body": "("})]}, "bad regex"),
         ({"triggers": [Trigger(event="opened", dedup="{secret}")]}, "dedup"),
         ({"triggers": [Trigger(event="opened", dedup="{repo.__class__}")]}, "dedup"),
+        ({"triggers": [Trigger(event="opened", concurrency="{secret}")]}, "concurrency"),
     ],
 )
 async def test_save_checks_the_loop(loops, change, error):
@@ -183,7 +212,9 @@ async def test_code_review_triggers():
     assert loops.handle(gh("pull_request.opened", "o")) == []
     assert loops.handle(gh("issue_comment.created", "c1", body="/reviewer")) == []
     assert loops.handle(gh("issue_comment.created", "c2", body="/review", association="NONE")) == []
-    assert len(loops.handle(gh("issue_comment.created", "c3", body=" /review the auth"))) == 1
+    assert loops.handle(gh("issue_comment.created", "c3", body="/review")) == []
+    await registry.idle()
+    assert len(loops.handle(gh("issue_comment.created", "c4", body=" /review the auth"))) == 1
 
 
 def test_chat_api_lists_loops_with_their_latest_runs(harness):
