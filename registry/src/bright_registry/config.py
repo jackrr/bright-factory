@@ -6,6 +6,7 @@ from pathlib import Path
 from acp.schema import EnvVariable, HttpHeader, HttpMcpServer, McpServerStdio
 
 from bright_registry.acp import AcpHarness
+from bright_registry.loops import Loop
 
 
 @dataclass
@@ -37,6 +38,7 @@ class Config:
     default_harness: str | None = None
     ntfy: NtfyConfig | None = None
     github: GitHubConfig | None = None
+    loops: list[Loop] = field(default_factory=list)
     tracing: TracingConfig | None = None
     web_url: str | None = None
     web_root: Path | None = None
@@ -74,6 +76,12 @@ def load(env: dict[str, str] = os.environ) -> Config:
     webhook_secret_file = "/run/secrets/hook"  # default: $CREDENTIALS_DIRECTORY/github-webhook-secret
                                                # without one, webhooks are refused; polling still runs
     poll_interval = 300  # seconds
+
+    [loop.code-review]  # seeded loops: made exactly these at every start, and only
+                        # changed here; e.g. agents/code-review.toml
+    source = "github"
+    prompt = "..."
+    triggers = [{ event = "pull_request.opened" }]
 
     instructions = "..."  # given to every harness's agents at the start of each agent session
 
@@ -120,6 +128,7 @@ def load(env: dict[str, str] = os.environ) -> Config:
         default_harness=default,
         ntfy=_ntfy(raw["ntfy"], env) if "ntfy" in raw else None,
         github=_github(raw["github"], env) if "github" in raw else None,
+        loops=[Loop(**{**loop, "name": name}) for name, loop in raw.get("loop", {}).items()],
         tracing=tracing,
         web_url=raw.get("web_url"),
         web_root=Path(raw["web_root"]) if "web_root" in raw else None,

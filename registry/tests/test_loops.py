@@ -134,32 +134,39 @@ async def test_save_checks_the_loop(loops, change, error):
         loops.save(REVIEW.model_copy(update=change))
 
 
-def test_loop_cli_saves_the_code_review_loop(tmp_path, monkeypatch, capsys):
-    db = tmp_path / "registry.db"
+def test_config_seeds_loops_agents_cannot_change(tmp_path, monkeypatch, capsys):
+    definition = (Path(__file__).parents[2] / "agents" / "code-review.toml").read_text()
     cfg = tmp_path / "registry.toml"
-    cfg.write_text(f'db = "{db}"\n[harness.claude-code]\ncommand = "x"\n[github]\napp_id = 1\n')
+    cfg.write_text(
+        f'db = "{tmp_path / "r.db"}"\n[harness.claude-code]\ncommand = "x"\n'
+        f"[github]\napp_id = 1\n[loop.code-review]\n"
+        + definition.replace("[[triggers]]", "[[loop.code-review.triggers]]")
+    )
     monkeypatch.setenv("BRIGHT_REGISTRY_CONFIG", str(cfg))
-    definition = Path(__file__).parents[2] / "agents" / "code-review.toml"
+    from bright_registry import config
 
-    main(["save-loop", str(definition)])
+    (seeded,) = config.load().loops
+    registry = Registry(Store(tmp_path / "r.db"), {"claude-code": FakeHarness()})
+    loops = Loops(registry, {"github": GitHub})
+    loops.save(REVIEW.model_copy(update={"name": "mine", "source": "github", "triggers": [Trigger(event="x")]}))
+    loops.save(REVIEW.model_copy(update={"name": "old", "source": "github", "triggers": [Trigger(event="x")]}))
+    loops.seed([seeded.model_copy(update={"name": "old"})])
+    loops.seed([seeded])
+
+    assert {(lp.name, lp.seeded) for lp in loops.loops()} == {("code-review", True), ("mine", False)}
+    with pytest.raises(RegistryError, match="registry config"):
+        loops.save(seeded)
+    with pytest.raises(RegistryError, match="registry config"):
+        loops.delete("code-review")
+
     main(["loops"])
-    (saved,) = json.loads(capsys.readouterr().out)
-    assert saved["name"] == "code-review" and saved["source"] == "github"
-    assert len(saved["triggers"]) == 3
-
-    bad = tmp_path / "bad.json"
-    bad.write_text(json.dumps({**saved, "harness": "nope"}))
-    with pytest.raises(SystemExit, match="unknown harness"):
-        main(["save-loop", str(bad)])
-
-    main(["delete-loop", "code-review"])
-    with pytest.raises(SystemExit):
-        main(["delete-loop", "code-review"])
+    printed = json.loads(capsys.readouterr().out)
+    assert {(lp["name"], lp["seeded"]) for lp in printed} == {("code-review", True), ("mine", False)}
 
 
 async def test_code_review_triggers():
     definition = Path(__file__).parents[2] / "agents" / "code-review.toml"
-    loop = Loop.model_validate(tomllib.loads(definition.read_text()))
+    loop = Loop(**tomllib.loads(definition.read_text()), name="code-review")
     registry = Registry(Store(), {"claude-code": FakeHarness()})
     loops = Loops(registry, {"github": GitHub})
     loops.save(loop)

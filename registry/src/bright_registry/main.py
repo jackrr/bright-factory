@@ -4,7 +4,6 @@ import os
 import secrets
 import sqlite3
 import sys
-import tomllib
 from collections.abc import Mapping
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -16,9 +15,9 @@ from bright_registry import chat_api, config, sessions_mcp, tracing, web
 from bright_registry import github as github_source
 from bright_registry.github import NAME as GITHUB
 from bright_registry.github import GitHub
-from bright_registry.loops import Loop, Loops, Source, validate
+from bright_registry.loops import Loops, Source
 from bright_registry.notifier import Notifier, Ntfy
-from bright_registry.registry import Registry, RegistryError
+from bright_registry.registry import Registry
 from bright_registry.store import Store
 
 
@@ -61,6 +60,8 @@ def create_app(
         app.state.registry = reg
         app.state.github = loop_sources.get(GITHUB)
         app.state.loops = loops = Loops(reg, loop_sources)
+        if registry is None:
+            loops.seed(cfg.loops)
         reg.resume()
         loops.start()
         try:
@@ -112,10 +113,6 @@ def main(argv: list[str] | None = None) -> None:
     sub.add_parser("revoke-device", help="revoke a client device's token").add_argument("name")
     sub.add_parser("devices", help="list client devices")
     sub.add_parser("loops", help="print every loop as JSON")
-    sub.add_parser(
-        "save-loop", help="create or replace a loop from a TOML or JSON file"
-    ).add_argument("file", type=Path)
-    sub.add_parser("delete-loop", help="delete a loop").add_argument("name")
     args = parser.parse_args(argv)
 
     if args.command in (None, "serve"):
@@ -127,25 +124,13 @@ def main(argv: list[str] | None = None) -> None:
         )
         return
 
-    cfg = config.load()
-    store = Store(cfg.db)
+    store = Store(config.load().db)
     try:
         match args.command:
             case "loops":
-                print(json.dumps([json.loads(d) for d, _ in store.loops()], indent=2))
-            case "save-loop":
-                text = args.file.read_text()
-                raw = tomllib.loads(text) if args.file.suffix == ".toml" else json.loads(text)
-                loop = Loop.model_validate(raw)
-                # Only a source's fields are needed to check a loop.
-                try:
-                    validate(loop, cfg.harnesses, {GITHUB: GitHub} if cfg.github else {})
-                except RegistryError as e:
-                    sys.exit(str(e))
-                store.put_loop(loop.name, loop.model_dump_json())
-            case "delete-loop":
-                if not store.delete_loop(args.name):
-                    sys.exit(f"no loop {args.name!r}")
+                seeded = store.seeded_loops()
+                loops = [json.loads(d) for d, _ in store.loops()]
+                print(json.dumps([{**lp, "seeded": lp["name"] in seeded} for lp in loops], indent=2))
             case "add-device":
                 token = secrets.token_urlsafe(32)
                 try:

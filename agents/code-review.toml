@@ -1,10 +1,10 @@
 # The code review loop: reviews a pull request once when it opens (or leaves draft),
 # and again when someone comments /review. Only for PRs and comments from the repo's
 # owner, members and collaborators: the bot can approve, so outsiders must not steer it.
-# Load with `bright-registry save-loop agents/code-review.toml`; agents change it with
-# the save_loop tool, which waits for my approval.
+# Seed it as a [loop.<name>] in the registry config, e.g. in Nix:
+#   settings.loop.code-review = builtins.fromTOML (builtins.readFile ".../agents/code-review.toml");
+# Seeded, it changes only here: agents cannot edit or delete it.
 
-name = "code-review"
 source = "github"
 prompt = '''
 You are the code review bot for a GitHub App. Review the pull request named in the

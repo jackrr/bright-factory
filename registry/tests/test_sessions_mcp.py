@@ -250,3 +250,15 @@ def test_a_bad_loop_is_refused_before_asking_me(loop_client, registry):
         loop_client, token, "save_loop", loop={**LOOP, "source": "nope"}
     )
     assert not registry._approvals
+
+
+def test_seeded_loops_are_refused_without_asking_me(loop_client, registry):
+    client = loop_client
+    _, token = agent_session(client, registry)
+    client.portal.call(client.app.state.loops.seed, [Loop.model_validate(LOOP)])
+
+    assert "registry config" in error(client, token, "save_loop", loop={**LOOP, "prompt": "x"})
+    assert "registry config" in error(client, token, "delete_loop", name="review")
+    assert not registry._approvals
+    (listed,) = ok(client, token, "list_loops")["result"]
+    assert listed["seeded"] is True
