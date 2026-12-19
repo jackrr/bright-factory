@@ -46,6 +46,7 @@
         registry = pythonSet.mkVirtualEnv "bright-registry-env" { bright-registry = [ ]; };
         movies = pythonSet.mkVirtualEnv "movies-env" { movies = [ ]; };
         linear-triage = pythonSet.mkVirtualEnv "linear-triage-env" { linear-triage = [ ]; };
+        jellyfin-mcp = pythonSet.mkVirtualEnv "jellyfin-mcp-env" { jellyfin-mcp = [ ]; };
         protocol-types = protocolTypes;
         web = import ./nix/web.nix { inherit pkgs; src = ./.; };
         default = registry;

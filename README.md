@@ -11,7 +11,7 @@ One repo for the Bright Factory orchestrator, its protocol, agents, tools and cl
 | `agents/assistant/` | The assistant's prompt, for an ACP harness (opencode) to run, and the Deep Agents spike's findings. |
 | `agents/memory.md` | The instructions every agent session opens with: the memory write policy for the Graphiti MCP server, how to handle tool failures, and how to reply. |
 | `agents/code-review.toml` | The code review loop, as data: see [Loops](#loops). |
-| `mcp/` | MCP servers: movies (watchlist and recommendations), linear-triage (todo capture and triage); jellyfin to come. |
+| `mcp/` | MCP servers: movies (watchlist and recommendations), linear-triage (todo capture and triage), jellyfin-mcp (the music library). |
 | `sandboxes/` | The sandbox launcher and the manifest format. Per-app `devcontainer.json` files stay in each app's repo; manifests point at them. |
 | `clients/tui/` | Terminal chat client. |
 | `clients/emacs/` | Emacs chat client. Reads plain JSON; installs from this subdirectory with straight.el. |
@@ -44,7 +44,7 @@ uv sync --all-packages
 uv run pytest
 ```
 
-The Python packages form one uv workspace (`protocol/python`, `registry`, `mcp/movies`, `mcp/linear-triage`). The browser client builds with npm; see [`clients/web/README.md`](clients/web/README.md).
+The Python packages form one uv workspace (`protocol/python`, `registry`, `mcp/movies`, `mcp/linear-triage`, `mcp/jellyfin-mcp`). The browser client builds with npm; see [`clients/web/README.md`](clients/web/README.md).
 
 ## Build and deploy
 
@@ -52,11 +52,12 @@ The Python packages form one uv workspace (`protocol/python`, `registry`, `mcp/m
 nix build .#registry
 nix build .#movies
 nix build .#linear-triage
+nix build .#jellyfin-mcp
 nix build .#web
 nix flake check
 ```
 
-The flake exports `packages.x86_64-linux.registry`, `packages.x86_64-linux.movies` (the movies MCP server), `packages.x86_64-linux.linear-triage` (the todo MCP server), `packages.x86_64-linux.web` (the browser client) and `nixosModules.default`, which defines `services.bright-registry` (`enable`, `host`, `port`; `webPackage`, the browser client served at `/`, default `packages.web`; default `127.0.0.1:8100`; `settings` for the registry's TOML config, e.g. the ACP harness commands and the ntfy topic, see `registry/src/bright_registry/config.py`; `ntfyTokenFile` for the topic's access token; `githubAppKeyFile` and `githubWebhookSecretFile` for the loops' GitHub App; `agentPackages`, put on the service's PATH for the harness commands and MCP servers, e.g. `pkgs.claude-agent-acp` and `packages.movies`; `environmentFile` for the agents' secrets, e.g. `CLAUDE_CODE_OAUTH_TOKEN`; a variable an `[mcp.<name>]` server takes with `pass_env`, e.g. `TMDB_API_KEY`, is kept from the agents unless their `[harness.<name>]` lists it in its own `pass_env`; `readWritePaths` for directories agents may write besides the state directory, which is also their `HOME` and default `cwd`). `firewallInterfaces` opens the port on the given interfaces; with `host = "0.0.0.0"` and `firewallInterfaces = [ "tailscale0" ]` the chat API is reachable over the tailnet. The module also installs a `bright-registry` admin command that runs the CLI as the service user, e.g. `sudo bright-registry add-device phone`. A host that imports the module deploys a new version by bumping this flake input.
+The flake exports `packages.x86_64-linux.registry`, `packages.x86_64-linux.movies` (the movies MCP server), `packages.x86_64-linux.linear-triage` (the todo MCP server), `packages.x86_64-linux.jellyfin-mcp` (the music library MCP server), `packages.x86_64-linux.web` (the browser client) and `nixosModules.default`, which defines `services.bright-registry` (`enable`, `host`, `port`; `webPackage`, the browser client served at `/`, default `packages.web`; default `127.0.0.1:8100`; `settings` for the registry's TOML config, e.g. the ACP harness commands and the ntfy topic, see `registry/src/bright_registry/config.py`; `ntfyTokenFile` for the topic's access token; `githubAppKeyFile` and `githubWebhookSecretFile` for the loops' GitHub App; `agentLinkerKeyFile` for a key file jellyfin-mcp's link command uses; `agentPackages`, put on the service's PATH for the harness commands and MCP servers, e.g. `pkgs.claude-agent-acp` and `packages.movies`; `environmentFile` for the agents' secrets, e.g. `CLAUDE_CODE_OAUTH_TOKEN`; a variable an `[mcp.<name>]` server takes with `pass_env`, e.g. `TMDB_API_KEY`, is kept from the agents unless their `[harness.<name>]` lists it in its own `pass_env`; `readWritePaths` for directories agents may write besides the state directory, which is also their `HOME` and default `cwd`). `firewallInterfaces` opens the port on the given interfaces; with `host = "0.0.0.0"` and `firewallInterfaces = [ "tailscale0" ]` the chat API is reachable over the tailnet. The module also installs a `bright-registry` admin command that runs the CLI as the service user, e.g. `sudo bright-registry add-device phone`. A host that imports the module deploys a new version by bumping this flake input.
 
 ## Tracing
 
@@ -64,7 +65,7 @@ With `[tracing]` in the registry config (`endpoint`, an OTLP/HTTP traces URL suc
 
 Agent processes get the session root as `TRACEPARENT`, and as a `traceparent` header in `ANTHROPIC_CUSTOM_HEADERS` for Claude Code, so the model gateway can file its spans in the session's trace. For opencode, set the header in its provider config: `"options": { "headers": { "traceparent": "{env:TRACEPARENT}" } }`.
 
-Stdio MCP servers (`[mcp.<name>]`) also get the session root as `TRACEPARENT`, and, with `[tracing]`, the standard `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT`, `OTEL_SERVICE_NAME` and `OTEL_RESOURCE_ATTRIBUTES`. The movies and linear-triage servers export the MCP SDK's `tools/call` spans under it, so each of its tool calls shows up in the session's trace beside the registry's `execute_tool` span for the same call.
+Stdio MCP servers (`[mcp.<name>]`) also get the session root as `TRACEPARENT`, and, with `[tracing]`, the standard `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT`, `OTEL_SERVICE_NAME` and `OTEL_RESOURCE_ATTRIBUTES`. The movies, linear-triage and jellyfin-mcp servers export the MCP SDK's `tools/call` spans under it, so each of its tool calls shows up in the session's trace beside the registry's `execute_tool` span for the same call.
 
 The chat API (the registry's client protocol) is documented in [`protocol/README.md`](protocol/README.md).
 
@@ -111,6 +112,31 @@ services.bright-registry.settings.mcp.linear-triage = {
 ```
 
 The team's T-shirt estimates must be on; see [`mcp/linear-triage/README.md`](mcp/linear-triage/README.md).
+
+### Music (Jellyfin)
+
+To give agents the music library, add `packages.jellyfin-mcp` to `agentPackages`, put a Jellyfin API key in `environmentFile` as `JELLYFIN_API_KEY=...`, and set:
+
+```nix
+services.bright-registry.settings.mcp.jellyfin-mcp = {
+  command = "jellyfin-mcp";
+  pass_env = [ "JELLYFIN_API_KEY" ];
+  env = {
+    JELLYFIN_URL = "http://jellyfin.example:8096";
+    JELLYFIN_USER = "me";
+    JELLYFIN_MY_LIBRARIES = "Music";
+    JELLYFIN_FRIEND_LIBRARIES = "Friend's Music";
+  };
+};
+```
+
+The library names say which albums are mine and which are the friend's; see [`mcp/jellyfin-mcp/README.md`](mcp/jellyfin-mcp/README.md).
+
+Keep Jellyfin's "Save metadata into media folders" (NFO) off for my music library: a linked album's folder is the friend's real folder.
+
+#### Linking albums
+
+`link_album` links the friend's albums into my library with a link command on the media host; see [`mcp/jellyfin-mcp/README.md`](mcp/jellyfin-mcp/README.md#linking). Without `JELLYFIN_LINK_COMMAND` linking is off and the other tools work as before. If the command needs a key file, e.g. an ssh key, give it as `agentLinkerKeyFile`: the service runs as a dynamic user, so the key reaches it as the systemd credential `/run/credentials/bright-registry.service/agent-linker`. Put the command's program (e.g. `pkgs.openssh`) in `agentPackages`.
 
 ### Loops
 

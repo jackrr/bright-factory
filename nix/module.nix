@@ -98,6 +98,13 @@ in
       example = "/run/secrets/github-webhook-secret";
       description = "The GitHub App's webhook secret, passed to the service as a credential. Without it, webhooks are refused and loops rely on polling.";
     };
+
+    agentLinkerKeyFile = lib.mkOption {
+      type = lib.types.nullOr lib.types.str;
+      default = null;
+      example = "/run/secrets/agent-linker";
+      description = "SSH private key the jellyfin-mcp server links albums with, passed to the service as the credential agent-linker, at /run/credentials/bright-registry.service/agent-linker.";
+    };
   };
 
   config = lib.mkIf cfg.enable {
@@ -133,7 +140,8 @@ in
           ++ lib.optional (cfg.githubAppKeyFile != null) "github-app-key:${cfg.githubAppKeyFile}"
           ++ lib.optional (
             cfg.githubWebhookSecretFile != null
-          ) "github-webhook-secret:${cfg.githubWebhookSecretFile}";
+          ) "github-webhook-secret:${cfg.githubWebhookSecretFile}"
+          ++ lib.optional (cfg.agentLinkerKeyFile != null) "agent-linker:${cfg.agentLinkerKeyFile}";
         EnvironmentFile = lib.optional (cfg.environmentFile != null) cfg.environmentFile;
         Restart = "on-failure";
 
