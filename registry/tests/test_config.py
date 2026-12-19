@@ -123,3 +123,31 @@ command = "movies"
         "OTEL_SERVICE_NAME": "movies",
         "OTEL_RESOURCE_ATTRIBUTES": "openinference.project.name=bright-factory",
     }
+
+
+def test_models_expand_a_harness_into_one_entry_per_model(tmp_path):
+    cfg = load(
+        tmp_path,
+        """
+[harness.claude-code]
+command = "claude-agent-acp"
+models = ["sonnet", "opus"]
+env = { FOO = "1" }
+
+[harness.opencode]
+command = "opencode"
+models = ["local"]
+model_env = "OPENCODE_MODEL"
+""",
+    )
+
+    assert list(cfg.harnesses) == ["claude-code-sonnet", "claude-code-opus", "opencode-local"]
+    assert cfg.harnesses["claude-code-opus"].env == {"FOO": "1", "ANTHROPIC_MODEL": "opus"}
+    assert cfg.harnesses["opencode-local"].env == {"OPENCODE_MODEL": "local"}
+    assert cfg.default_harness == "claude-code-sonnet"
+
+
+def test_entry_names_must_not_collide(tmp_path):
+    toml = '[harness.a]\ncommand = "x"\nmodels = ["b"]\n\n[harness.a-b]\ncommand = "y"\n'
+    with pytest.raises(ValueError, match="'a-b' is configured twice"):
+        load(tmp_path, toml)

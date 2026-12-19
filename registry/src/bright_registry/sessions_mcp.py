@@ -1,7 +1,7 @@
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 
-from bright_protocol import Answered, Asked, Sent, Session, TextPart
+from bright_protocol import Answered, Asked, Message, Sent, Session, TextPart
 from mcp.server.mcpserver import Context, MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 from mcp.server.streamable_http_manager import StreamableHTTPASGIApp
@@ -75,6 +75,15 @@ def create(registry: Callable[[], Registry]) -> tuple[MCPServer, ASGIApp]:
         child's next message."""
         with _tool_errors():
             return Answered(message_id=registry().answer(_caller(ctx), question_id, answer).id)
+
+    @server.tool()
+    async def share_link(
+        url: str, ctx: Context, title: str | None = None, kind: str | None = None
+    ) -> Message:
+        """Post a link in your conversation, for something to open, such as a playlist
+        you made. kind says what it points at, e.g. jellyfin-playlist."""
+        with _tool_errors():
+            return registry().share_link(_caller(ctx), url, title, kind)
 
     server.streamable_http_app(
         streamable_http_path=PATH,

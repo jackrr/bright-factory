@@ -89,8 +89,10 @@ Agents orchestrate other agents through the registry's MCP server at `/mcp` (str
 | `list_children` | | `Session[]` |
 | `ask_parent` | `question` | `Asked` |
 | `answer_child` | `question_id`, `answer` | `Answered` |
+| `share_link` | `url`, optional `title`, `kind` | The posted `Message`. |
 
 - **Reach.** A token reaches only its own session's parent and children. `send_to_session` takes only the caller's own children. A request without a live session token gets 401: a session's tokens are revoked when it is done or failed, and it gets a new one if I reopen it. A session can't message or answer a closed session; only I can reopen one. A refused call returns a tool error.
 - **Spawn.** The caller becomes the parent, with `origin` `agent`. `harness` defaults to the caller's. `app` is recorded as the session's `sandbox`; launching it is the sandbox registry's job.
 - **Questions.** `ask_parent` returns right away, and the agent should end its turn. The asker goes to `waiting-on-parent`, and the question arrives as the parent's next message, a `question` part. From a top-level session it comes to me, and the session goes to `needs-me`. Questions are matched by id, so several can be open at once, and the asker keeps waiting between turns until all are answered. `answer_child` answers one of them; the answer arrives as the child's next message, an `answer` part. If the parent is closed, or closes before answering, the question comes to me instead, and the asker goes to `needs-me`.
+- **Links.** ACP carries only text, so an agent shares something to open (a playlist, a PR) with `share_link`. It posts a `link` part in the caller's own conversation right away, as its own `agent` message, ahead of the turn's text reply.
 - **Status.** When a child is closed by someone other than its parent, the parent gets a `status` part, unless the parent is closed too.
