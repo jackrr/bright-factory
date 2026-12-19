@@ -51,6 +51,7 @@ async def test_a_session_is_one_trace_under_its_root(registry, spans):
     assert woken.parent.span_id == root.context.span_id
     assert turn.parent.span_id == woken.context.span_id
     assert turn.attributes["input.value"] == "hello"
+    assert turn.attributes["output.value"] == "ok"
 
 
 def test_a_spawned_child_links_back_to_the_spawning_span(client, registry, spans):
@@ -101,15 +102,42 @@ async def test_acp_tool_calls_are_spans_under_the_turn(spans):
     await registry.idle()
     await registry.shutdown()
 
-    tool = one(spans, "execute_tool Read /etc/hosts")
+    tool = one(spans, "execute_tool read")
     turn = named(spans, "invoke_agent echo")[0]
     assert trace_of(tool) == s.trace_id
     assert tool.parent.span_id == turn.context.span_id
     assert tool.attributes["gen_ai.tool.call.id"] == "t2"
     assert tool.attributes["bright.tool.kind"] == "read"
+    assert tool.attributes["bright.tool.title"] == "Read /etc/hosts"
+    assert not [s for s in spans.get_finished_spans() if s.name.startswith("acp.")]
 
     root = format_span_id(tracing.root_span_id(s.trace_id))
     assert replies(registry, s.id)[-1].endswith(f"00-{s.trace_id}-{root}-01")
+
+
+@pytest.mark.anyio
+async def test_a_shell_call_is_named_shell_and_keeps_its_output(spans):
+    registry = Registry(Store(), {"echo": echo_harness()})
+    registry.create_session(ME, harness="echo", task=[text("run cat /etc/hosts")])
+    await registry.idle()
+    await registry.shutdown()
+
+    tool = one(spans, "execute_tool shell")
+    assert tool.attributes["bright.tool.title"] == "cat /etc/hosts"
+    assert tool.attributes["output.value"] == "hosts"
+
+
+@pytest.mark.anyio
+async def test_a_code_mode_call_is_named_execute(spans):
+    registry = Registry(Store(), {"echo": echo_harness()})
+    registry.create_session(ME, harness="echo", task=[text("code mode")])
+    await registry.idle()
+    await registry.shutdown()
+
+    tool = one(spans, "execute_tool execute")
+    assert tool.attributes["bright.tool.title"] == (
+        'movies.search {"query": "Werwulf"}, movies.add (failed)'
+    )
 
 
 @pytest.mark.anyio
@@ -126,3 +154,19 @@ async def test_stdio_mcp_servers_get_the_session_trace():
 
     root = format_span_id(tracing.root_span_id(s.trace_id))
     assert replies(registry, s.id)[-1].endswith(f"00-{s.trace_id}-{root}-01")
+
+
+@pytest.mark.anyio
+async def test_stdio_mcp_servers_can_follow_the_agent_into_each_tool_call(spans):
+    harness = echo_harness()
+    harness.mcp_servers = [McpServerStdio(name="movies", command="movies", args=[], env=[])]
+    registry = Registry(Store(), {"echo": harness})
+    s = registry.create_session(ME, harness="echo", task=[text("trace-file")])
+    await registry.idle()
+    await registry.shutdown()
+
+    tool = one(spans, "execute_tool Lookup")
+    turn = one(spans, "invoke_agent echo")
+    during, after = replies(registry, s.id)[-1].split("] ", 1)[1].split()
+    assert during == f"00-{s.trace_id}-{format_span_id(tool.context.span_id)}-01"
+    assert after == f"00-{s.trace_id}-{format_span_id(turn.context.span_id)}-01"

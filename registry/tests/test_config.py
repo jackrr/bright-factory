@@ -59,6 +59,27 @@ pass_env = ["TMDB_API_KEY", "UNSET"]
         }
 
 
+def test_variables_passed_to_mcp_servers_are_withheld_from_agents(tmp_path):
+    cfg = load(
+        tmp_path,
+        """
+[harness.claude-code]
+command = "claude-agent-acp"
+
+[harness.other]
+command = "other-acp"
+pass_env = ["TMDB_API_KEY"]
+
+[mcp.movies]
+command = "movies"
+pass_env = ["TMDB_API_KEY"]
+""",
+    )
+
+    assert set(cfg.harnesses["claude-code"].withheld_env) == {"TMDB_API_KEY"}
+    assert set(cfg.harnesses["other"].withheld_env) == set()
+
+
 def test_http_mcp_servers_and_instructions_are_given_to_every_harness(tmp_path):
     cfg = load(
         tmp_path,

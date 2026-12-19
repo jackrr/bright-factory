@@ -192,6 +192,25 @@ async def test_halt_ends_the_turn_and_keeps_the_session_open(tmp_path):
     await h.aclose()
 
 
+async def test_mail_sent_mid_turn_comes_with_the_registrys_note(tmp_path):
+    from bright_registry.registry import QUEUED
+
+    gate = asyncio.Event()
+    model = FakeModel(responses=[AIMessage("First."), AIMessage("Second.")], gate=gate)
+    h = harness(tmp_path, model)
+    reg = registry(h)
+
+    s = reg.create_session(ME, harness=NAME, task=text("one"))
+    while not model.seen:
+        await asyncio.sleep(0.01)
+    reg.send(ME, s.id, text("two"))
+    gate.set()
+    await reg.idle()
+
+    assert [m.content for m in model.seen[1] if m.type != "system"][-2:] == [QUEUED, "two"]
+    await h.aclose()
+
+
 async def test_mcp_servers_become_tools_and_get_the_trace(tmp_path):
     model = FakeModel(
         responses=[

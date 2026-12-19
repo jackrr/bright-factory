@@ -14,9 +14,12 @@ class Turn:
     emit_delta: Callable[[str], None]
     emit_tool_call: Callable[[ToolCallEvent], None]
     request_approval: Callable[[str, str | None], Awaitable[bool]]
+    ask: Callable[[str, list[str]], Awaitable[str | None]]
     issue_token: Callable[[], str]
     agent_session_id: str | None
     set_agent_session_id: Callable[[str], None]
+    note: str | None = None
+    """Told to the agent before the prompt, e.g. that it was sent mid-turn."""
 
 
 class Harness(Protocol):

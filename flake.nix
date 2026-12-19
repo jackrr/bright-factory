@@ -48,6 +48,7 @@
           bright-assistant = [ ];
         };
         movies = pythonSet.mkVirtualEnv "movies-env" { movies = [ ]; };
+        linear-triage = pythonSet.mkVirtualEnv "linear-triage-env" { linear-triage = [ ]; };
         protocol-types = protocolTypes;
         web = import ./nix/web.nix { inherit pkgs; src = ./.; };
         default = registry;
@@ -96,6 +97,9 @@
         env = {
           UV_PYTHON = python.interpreter;
           UV_PYTHON_DOWNLOADS = "never";
+          # matches @playwright/test in clients/web/package.json
+          PLAYWRIGHT_BROWSERS_PATH = "${pkgs.playwright-driver.browsers-chromium}";
+          PLAYWRIGHT_SKIP_VALIDATE_HOST_REQUIREMENTS = "true";
         };
         shellHook = ''
           unset PYTHONPATH

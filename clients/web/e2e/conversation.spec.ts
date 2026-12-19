@@ -1,0 +1,43 @@
+import { expect, test } from "./fixtures.ts";
+import type { Page } from "@playwright/test";
+
+async function start(page: Page, text: string) {
+  await page.goto("/");
+  await page.getByPlaceholder("Start a conversation").fill(text);
+  await page.getByRole("button", { name: "Send" }).click();
+  await expect(page).toHaveURL(/\/sessions\//);
+}
+
+async function send(page: Page, text: string) {
+  await page.getByPlaceholder("Message echo").fill(text);
+  await page.getByRole("button", { name: "Send", exact: true }).click();
+}
+
+test("a reply", async ({ page, shot }) => {
+  await start(page, "hello");
+  await expect(page.getByText("[] hello")).toBeVisible();
+  await shot("reply");
+  await page.getByRole("link", { name: "Inbox" }).click();
+  await expect(page.getByRole("heading", { name: "Inbox" })).toBeVisible();
+  await shot("inbox");
+});
+
+test("tool calls", async ({ page, shot }) => {
+  await start(page, "run ls /etc");
+  await expect(page.getByText("[] run ls /etc")).toBeVisible();
+  await shot("collapsed");
+  await page.getByText("1 tool call").click();
+  await shot("expanded");
+});
+
+test("a message sent mid-turn", async ({ page, shot }) => {
+  await start(page, "wait");
+  await expect(page.getByRole("button", { name: "Halt" })).toBeVisible();
+  await shot("working");
+  await send(page, "follow up");
+  await expect(page.getByRole("button", { name: "Send now" })).toBeVisible();
+  await shot("queued");
+  await page.getByRole("button", { name: "Send now" }).click();
+  await expect(page.getByText(/follow up$/)).toHaveCount(2);
+  await shot("sent");
+});

@@ -1,0 +1,22 @@
+[project]
+name = "linear-triage"
+version = "0.1.0"
+description = "MCP server that captures todos into Linear and triages what to do soon or right now."
+readme = "README.md"
+requires-python = ">=3.12"
+dependencies = [
+    "mcp>=2",
+    "httpx>=0.27",
+    "opentelemetry-sdk>=1.46.1",
+    "opentelemetry-exporter-otlp-proto-http>=1.46.1",
+]
+
+[project.scripts]
+linear-triage = "linear_triage.server:main"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["linear_triage"]

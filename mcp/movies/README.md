@@ -8,8 +8,11 @@ Films are keyed by TMDB id. To bring in history from elsewhere, e.g. a Letterbox
 
 - `search_movies`: filter the library by watched/watchlist/liked, rating, year, director, cast member, country, runtime and genre. Recommendations come from this: the agent turns mood, time and company into filters.
 - `search_tmdb`: find films on TMDB by title, to get the `tmdb_id` the other tools take.
+- `get_tmdb_details`: director, cast, genres, runtime, country and overview of up to 10 films by `tmdb_id`, to tell apart films that share a title.
 - `add_to_watchlist`, `remove_from_watchlist`: by `tmdb_id`.
 - `mark_watched`: log a film as watched, with optional rating, like and date; takes it off the watchlist.
+
+A TMDB failure (missing or rejected key, TMDB down) comes back as a tool error that says why. A crash comes back to the agent only as `Error executing tool <name>`; with tracing, its exception is recorded on the `tools/call` span.
 
 ## Configuration
 

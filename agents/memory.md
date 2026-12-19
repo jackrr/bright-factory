@@ -18,3 +18,8 @@ with his coding tools. Use the default group_id.
   since it will be read without this conversation.
 - Set `source_description` to `bright-factory: <your harness>`, e.g. `bright-factory: opencode`.
 - `add_memory` queues the episode and returns; carry on without waiting for it.
+
+# Tool failures
+
+If a tool fails, tell Jack what failed and stop there. Never present data you didn't get from a
+tool: no made-up identifiers, titles, dates or counts to fill the gap.

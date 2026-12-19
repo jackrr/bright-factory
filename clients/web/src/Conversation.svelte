@@ -19,6 +19,7 @@
   let showTree = $state(false);
   let note = $state<string | null>(null);
   let archived = $state(false);
+  let traceUi = $state<string | null>(null);
   let scroller = $state<HTMLElement>();
   let pinned = true;
 
@@ -56,6 +57,10 @@
       })
       .catch(fail);
     return () => ctl.abort();
+  });
+
+  $effect(() => {
+    api.tracing().then((t) => (traceUi = t.ui_url), () => {});
   });
 
   const seq = $derived(live ? lastSeq(live) : 0);
@@ -103,12 +108,29 @@
       if (archived) navigate("/");
     });
 
+  let queued = $state<{ id: string; text: string }[]>([]);
+  const waiting = $derived(
+    queued.filter((q) => !live?.messages.some((m) => m.message.id === q.id)),
+  );
+
   async function send(text: string) {
     const r = await api.send(id, [{ type: "text", text }]);
-    note = r.queued ? "Queued: it goes in when the current turn ends." : null;
+    if (r.queued) queued = [...queued, { id: r.message.id, text }];
+    note = null;
     pinned = true;
   }
 </script>
+
+{#snippet toolLogs(afterSeq: number)}
+  {#each live?.toolLogs.filter((l) => l.afterSeq === afterSeq) ?? [] as log (log.ids[0])}
+    <details class="tool-log">
+      <summary>{log.ids.length} tool call{log.ids.length === 1 ? "" : "s"}</summary>
+      {#each log.ids as callId (callId)}
+        <ToolCall call={live?.toolCalls[callId]} />
+      {/each}
+    </details>
+  {/each}
+{/snippet}
 
 {#if error}
   <div class="view">
@@ -134,8 +156,13 @@
       </div>
       {#if !connected}<span class="offline">reconnecting…</span>{/if}
       <span class="chip chip-{session.status}">{session.status}</span>
-      {#if active}
-        <button class="link danger" onclick={halt}>Halt</button>
+      {#if traceUi && session.trace_id}
+        <a
+          class="link"
+          href="{traceUi}/redirects/traces/{session.trace_id}"
+          target="_blank"
+          rel="noopener noreferrer">Trace</a
+        >
       {/if}
       <button class="link" onclick={toggleArchived}>{archived ? "Unarchive" : "Archive"}</button>
       {#if nodes.length > 1}
@@ -168,6 +195,7 @@
         pinned = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
       }}
     >
+      {@render toolLogs(0)}
       {#each live.messages as { seq, message: m } (seq)}
         {@const mine = m.role === "user" && !m.sender_id}
         {@const fromOther = m.sender_id && m.sender_id !== m.session_id ? m.sender_id : undefined}
@@ -184,6 +212,7 @@
             {new Date(m.created_at).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}
           </time>
         </div>
+        {@render toolLogs(seq)}
       {/each}
 
       {#if live.turn.length > 0}
@@ -204,6 +233,22 @@
     {#if note}
       <button class="note" onclick={() => (note = null)}>{note}</button>
     {/if}
-    <Composer placeholder="Message {session.harness}" onSend={send} />
+    {#if waiting.length > 0}
+      <div class="queued">
+        {#each waiting as q (q.id)}
+          <p class="queued-text">{q.text}</p>
+        {/each}
+        <span class="meta">Queued: goes in when the current turn ends.</span>
+      </div>
+    {/if}
+    <Composer placeholder="Message {session.harness}" onSend={send}>
+      {#snippet actions()}
+        {#if waiting.length > 0}
+          <button type="button" class="secondary" onclick={halt}>Send now</button>
+        {:else if active}
+          <button type="button" class="secondary danger" onclick={halt}>Halt</button>
+        {/if}
+      {/snippet}
+    </Composer>
   </div>
 {/if}

@@ -14,6 +14,7 @@ from bright_protocol.chat_schema import (
     StreamEvent,
     TextDeltaEvent,
     ToolCallEvent,
+    Tracing,
     Transcript,
 )
 from bright_protocol.message_schema import (
@@ -65,5 +66,6 @@ __all__ = [
     "TextDeltaEvent",
     "TextPart",
     "ToolCallEvent",
+    "Tracing",
     "Transcript",
 ]

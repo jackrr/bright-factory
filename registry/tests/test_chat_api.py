@@ -86,6 +86,15 @@ def test_start_without_harnesses():
         assert r.status_code == 400 and r.json()["detail"] == "no harness is configured"
 
 
+def test_tracing_gives_the_trace_ui(client):
+    assert client.get("/api/v1/tracing").json() == {"ui_url": None}
+    store = Store()
+    store.add_device("laptop", TOKEN)
+    app = create_app(Registry(store, {}), trace_ui_url="http://phoenix:6006")
+    with TestClient(app, headers={"Authorization": f"Bearer {TOKEN}"}) as c:
+        assert c.get("/api/v1/tracing").json() == {"ui_url": "http://phoenix:6006"}
+
+
 def test_unknown_harness_and_session(client):
     assert client.post("/api/v1/sessions", json={"harness": "nope"}).status_code == 400
     assert client.get("/api/v1/sessions/nope").status_code == 404

@@ -5,10 +5,12 @@
     placeholder,
     onSend,
     options,
+    actions,
   }: {
     placeholder: string;
     onSend: (text: string) => Promise<unknown>;
     options?: Snippet;
+    actions?: Snippet;
   } = $props();
 
   let text = $state("");
@@ -44,6 +46,7 @@
         if (e.key === "Enter" && !e.shiftKey && !e.isComposing) submit(e);
       }}
     ></textarea>
+    {@render actions?.()}
     <button type="submit" disabled={busy || !text.trim()}>Send</button>
   </div>
 </form>

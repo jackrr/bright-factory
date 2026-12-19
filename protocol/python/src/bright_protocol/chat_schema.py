@@ -43,6 +43,18 @@ class Harnesses(BaseModel):
     ]
 
 
+class Tracing(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    ui_url: Annotated[
+        str | None,
+        Field(
+            description="The Phoenix UI's base URL. A session's trace is at <ui_url>/redirects/traces/<trace_id>. Null when none is configured."
+        ),
+    ]
+
+
 class ReadRequest(BaseModel):
     model_config = ConfigDict(
         extra='forbid',

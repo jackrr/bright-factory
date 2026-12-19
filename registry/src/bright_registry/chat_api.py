@@ -17,6 +17,7 @@ from bright_protocol import (
     StartRequest,
     TextDeltaEvent,
     ToolCallEvent,
+    Tracing,
     Transcript,
 )
 from fastapi import APIRouter, Depends, FastAPI, Header, HTTPException, Request, Response
@@ -87,6 +88,11 @@ async def inbox(registry: Reg, archived: bool = False) -> Inbox:
 @router.get("/harnesses")
 async def harnesses(registry: Reg) -> Harnesses:
     return Harnesses(harnesses=list(registry.harnesses), default=registry.default_harness)
+
+
+@router.get("/tracing")
+async def tracing(request: Request) -> Tracing:
+    return Tracing(ui_url=request.app.state.trace_ui_url)
 
 
 @router.post("/sessions", status_code=201, **EXCLUDE_UNSET)

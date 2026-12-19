@@ -19,6 +19,7 @@ class NtfyConfig:
 class TracingConfig:
     endpoint: str
     project: str = "bright-factory"
+    ui_url: str | None = None
 
 
 @dataclass
@@ -49,6 +50,8 @@ def load(env: dict[str, str] = os.environ) -> Config:
     args = []
     cwd = "/srv/work"
     env = { }
+    pass_env = []  # agents get the registry's environment, less what [mcp.*] pass_env
+                   # names; list a variable here to give it to this harness's agents too
     models = ["sonnet", "opus"]  # optional
     model_env = "ANTHROPIC_MODEL"  # the variable that names each entry's model; this is the default
 
@@ -67,6 +70,7 @@ def load(env: dict[str, str] = os.environ) -> Config:
     [tracing]
     endpoint = "http://127.0.0.1:6007/v1/traces"  # OTLP/HTTP, e.g. Phoenix
     project = "bright-factory"  # the Phoenix project; this is the default
+    ui_url = "http://phoenix.example:6006"  # the Phoenix UI, which clients link session traces to
 
     [ntfy]
     url = "https://ntfy.example/bright"  # the topic
@@ -79,7 +83,8 @@ def load(env: dict[str, str] = os.environ) -> Config:
     command = "movies"
     args = []
     env = { }
-    pass_env = ["TMDB_API_KEY"]  # copied from the registry's environment
+    pass_env = ["TMDB_API_KEY"]  # copied from the registry's environment, and kept
+                                 # from the agents' own
 
     [mcp.graphiti]  # an HTTP MCP server, given to every harness's agents too
     url = "http://127.0.0.1:8000/mcp"
@@ -93,6 +98,7 @@ def load(env: dict[str, str] = os.environ) -> Config:
     mcp_servers = [
         _mcp_server(name, m, env, tracing) for name, m in raw.get("mcp", {}).items()
     ]
+    mcp_secrets = {k for m in raw.get("mcp", {}).values() for k in m.get("pass_env", [])}
     db = Path(raw.get("db", state_dir / "registry.db"))
     entries = {
         f"{name}-{model}" if model else name: (name, h, model)
@@ -107,6 +113,7 @@ def load(env: dict[str, str] = os.environ) -> Config:
             sessions_mcp_url=h.get("sessions_mcp_url", mcp_url),
             mcp_servers=mcp_servers,
             instructions=raw.get("instructions"),
+            withheld_env=mcp_secrets - set(h.get("pass_env", [])),
         )
         if h.get("type", "acp") == "deepagents":
             if deepagents is None:

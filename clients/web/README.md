@@ -4,6 +4,8 @@ Browser chat client (TypeScript, Svelte 5, Vite), a thin client on the [chat API
 
 - **Inbox** (`/`): top-level conversations by attention, `needs-me` first, with unread marks. Follows `GET /stream` and refetches on change. Start a conversation from the composer.
 - **Conversation** (`/sessions/<id>`): replays the transcript, then streams live: text deltas and tool calls while a turn runs, then the finished message. Renders links, files, artifacts, questions (answer in place), approvals (approve or deny) and status parts. Marks the session read while it is on screen.
+- **Tool calls**: when a turn ends, its streamed tool calls stay in the timeline as a collapsed "N tool calls" section before the reply. They live only in this browser tab: they aren't stored, so a reload or a later visit doesn't show them.
+- **Trace**: with `[tracing] ui_url` set in the registry config, the header links the session's trace in Phoenix.
 - **Session tree**: the header's "N sessions" lists the tree; tap a session to attach to it. Back goes to the parent.
 
 Push notifications open `<web_url>/sessions/<id>`, which lands on the conversation.
@@ -29,5 +31,13 @@ BRIGHT_REGISTRY_URL=http://<registry-host>:8100 npm run dev   # proxies /api to 
 npm run check                               # svelte-check (types and a11y)
 npm run build                               # svelte-check, then vite build into dist/
 ```
+
+### End-to-end tests
+
+```sh
+npm run e2e    # Playwright, in the dev shell
+```
+
+`e2e/registry.sh` starts a fresh registry whose only harness is the test echo agent (`registry/tests/echo_agent.py`), and Playwright runs Vite against it, on a phone-sized Chromium. Specs take screenshots with the `shot` fixture into `e2e/screenshots/<spec>/`. The dev shell provides Chromium through `PLAYWRIGHT_BROWSERS_PATH`; keep `@playwright/test` at the version of nixpkgs' `playwright-driver`.
 
 `@bright-factory/protocol` resolves to `protocol/typescript/src` through a Vite alias and a tsconfig path.

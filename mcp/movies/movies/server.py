@@ -1,6 +1,8 @@
 import sqlite3
+from typing import Annotated
 
 from mcp.server.mcpserver import MCPServer
+from pydantic import Field
 
 from movies import tools, tracing
 from movies.config import load_config
@@ -15,7 +17,8 @@ mcp = MCPServer(
         "with ratings and TMDB metadata. To recommend something, turn the user's mood, "
         "available time and company into search_movies filters (genre, max_runtime, "
         "is_watchlist=True, ...) and pick from the results. To add, remove or log a "
-        "film, find its tmdb_id with search_tmdb first."
+        "film, find its tmdb_id with search_tmdb first; when several films match, "
+        "get_tmdb_details tells them apart."
     ),
 )
 
@@ -90,9 +93,21 @@ def search_movies(
 @mcp.tool()
 def search_tmdb(title: str, year: int | None = None) -> list[dict]:
     """Find films on TMDB by title, with whether each is already watched or on the
-    watchlist. Use it to get the tmdb_id for the other tools."""
+    watchlist. Use it to get the tmdb_id for the other tools. TMDB matches titles
+    closely, so when no result's title matches the one asked for, search again with
+    other plausible spellings: the user may have mistyped it, or spelled it right
+    and the title itself is unusual (e.g. "Werwulf", not "Werewolf")."""
     conn, tmdb_client = _get_context()
     return tools.search_tmdb(conn, tmdb_client, title, year)
+
+
+@mcp.tool()
+def get_tmdb_details(tmdb_ids: Annotated[list[int], Field(min_length=1, max_length=10)]) -> list[dict]:
+    """Director, cast, genres, runtime, country and overview of films by TMDB id, with
+    whether each is already watched or on the watchlist. Use it to tell apart films
+    that share a title, or when the user asks about a film."""
+    conn, tmdb_client = _get_context()
+    return tools.tmdb_details(conn, tmdb_client, tmdb_ids)
 
 
 @mcp.tool()
@@ -128,7 +143,7 @@ def mark_watched(
 
 
 def main() -> None:
-    tracing.setup()
+    tracing.setup(mcp)
     mcp.run()
 
 

@@ -33,6 +33,12 @@ ME = None
 
 CLOSED = ("done", "failed")
 
+QUEUED = (
+    "[Sent while you were still working on your previous turn, before your last reply. "
+    "It may already be covered by what happened since.]"
+)
+INTERRUPTED = "[Sent to interrupt your previous turn, which was stopped early.]"
+
 
 class RegistryError(Exception):
     pass
@@ -66,8 +72,10 @@ class Registry:
         self.bus = Bus()
         self._turns: dict[str, asyncio.Task] = {}
         self._approvals: dict[str, _Approval] = {}
+        self._asks: dict[str, asyncio.Future[str | None]] = {}
         self._closing: set[asyncio.Task] = set()
         self._turn_contexts: dict[str, context.Context] = {}
+        self._halted: set[str] = set()
 
     def resume(self) -> None:
         """Wakes every session with mail left over from a previous run."""
@@ -190,26 +198,57 @@ class Registry:
         target = asker.parent_id
         if target is not ME and self.session(target).status.root in CLOSED:
             target = ME
-        question = Question(str(uuid.uuid4()), caller, target, text, None)
+        return self._ask(caller, target, text)
+
+    async def ask_me(
+        self, session_id: str, text: str, options: Sequence[str] = ()
+    ) -> str | None:
+        """Asks me a question mid-turn and waits for the answer. Like an approval, it
+        lasts only as long as the turn: unanswered, it is dropped with it (None)."""
+        answer: asyncio.Future[str | None] = asyncio.get_running_loop().create_future()
+        question_id = self._ask(session_id, ME, text, options, answer)
+        try:
+            return await answer
+        finally:
+            del self._asks[question_id]
+            if self.question(question_id).answer is None:
+                self.store.drop_question(question_id)
+                self._settle(session_id)
+
+    def _ask(
+        self,
+        asker_id: str,
+        target: str | None,
+        text: str,
+        options: Sequence[str] = (),
+        answer: asyncio.Future[str | None] | None = None,
+    ) -> str:
+        question = Question(str(uuid.uuid4()), asker_id, target, text, None)
         self.store.insert_question(question)
+        if answer is not None:
+            self._asks[question.id] = answer
         part = QuestionPart(
-            type="question", question_id=question.id, session_id=caller, text=text
+            type="question",
+            question_id=question.id,
+            session_id=asker_id,
+            text=text,
+            **({"options": list(options)} if options else {}),
         )
         with tracing.span(
             "question sent",
-            self.trace_context(caller),
+            self.trace_context(asker_id),
             span_id=tracing.question_span_id(question.id),
             attributes={
-                "session.id": caller,
+                "session.id": asker_id,
                 "bright.question.id": question.id,
                 "bright.question.target_id": target or "me",
                 "input.value": text,
             },
         ):
-            self._append(caller, "agent", [part], sender_id=caller)
+            self._append(asker_id, "agent", [part], sender_id=asker_id)
             if target is not ME:
-                self._deliver(target, [part], sender_id=caller)
-            self._settle(caller)
+                self._deliver(target, [part], sender_id=asker_id)
+            self._settle(asker_id)
         return question.id
 
     def question(self, question_id: str) -> Question:
@@ -239,11 +278,14 @@ class Registry:
             },
         ):
             self.store.answer_question(question_id, text)
-            return self._deliver(
-                q.asker_id,
-                [AnswerPart(type="answer", question_id=question_id, text=text)],
-                sender_id=caller,
-            )
+            part = AnswerPart(type="answer", question_id=question_id, text=text)
+            waiting = self._asks.get(question_id)
+            if waiting is None or waiting.done():
+                return self._deliver(q.asker_id, [part], sender_id=caller)
+            waiting.set_result(text)
+            m = self._append(q.asker_id, "user", [part], sender_id=caller)
+            self._settle(q.asker_id)
+            return m
 
     async def request_approval(
         self, session_id: str, action: str, tool_call_id: str | None = None
@@ -296,15 +338,19 @@ class Registry:
 
     async def halt(self, session_id: str) -> None:
         """Stops the running turn of the session and of every session under it. Each
-        agent ends its turn early, keeping what it said so far, and its pending
-        approvals are denied."""
+        agent ends its turn early, keeping what it said so far, its pending
+        approvals are denied and its questions to me dropped."""
         for s in self.tree(session_id):
             if not self.busy(s.id):
                 continue
+            self._halted.add(s.id)
             await self.harnesses[s.harness].cancel(s.id)
             for approval_id, a in list(self._approvals.items()):
                 if a.session_id == s.id and not a.decision.done():
                     self.decide(s.id, approval_id, "denied")
+            for q in self.store.open_questions_from(s.id):
+                if (waiting := self._asks.get(q.id)) and not waiting.done():
+                    waiting.set_result(None)
 
     def archive(self, session_id: str, archived: bool = True) -> None:
         """Archives the conversation the session is in, leaving it out of the inbox."""
@@ -347,6 +393,7 @@ class Registry:
                 links=woken_by,
                 attributes=tracing.session_attributes(s),
             ):
+                note = None
                 while True:
                     ids, events = self.store.take_mailbox(session_id)
                     if not ids:
@@ -355,7 +402,7 @@ class Registry:
                         self.bus.publish(message_event(e.seq, e.message))
                     self._set_status(session_id, "working")
                     try:
-                        await self._turn(session_id, [e.message for e in events])
+                        await self._turn(session_id, [e.message for e in events], note)
                     except asyncio.CancelledError:
                         raise
                     except Exception:
@@ -364,17 +411,28 @@ class Registry:
                         self._set_status(session_id, "failed")
                         return
                     self.store.ack_mailbox(ids)
+                    note = INTERRUPTED if session_id in self._halted else QUEUED
+                    self._halted.discard(session_id)
         finally:
             del self._turns[session_id]
+            self._halted.discard(session_id)
             s = self.session(session_id)
             if s.status.root in CLOSED:
                 self._release(s)
             else:
                 self._settle(session_id)
 
-    async def _turn(self, session_id: str, prompt: list[Message]) -> None:
+    async def _turn(
+        self, session_id: str, prompt: list[Message], note: str | None = None
+    ) -> None:
         session = self.session(session_id)
         prompt_ids = {m.id for m in prompt}
+        replies: list[str] = []
+
+        def emit(parts: list[Part]) -> None:
+            m = self._append(session_id, "agent", parts, sender_id=session_id)
+            replies.append(message_text(m))
+
         turn = Turn(
             session=session,
             prompt=prompt,
@@ -383,9 +441,7 @@ class Registry:
                 for e in self.store.events(session_id)
                 if e.message.id not in prompt_ids
             ],
-            emit=lambda parts: self._append(
-                session_id, "agent", parts, sender_id=session_id
-            ),
+            emit=emit,
             emit_delta=lambda text: self.bus.publish(
                 TextDeltaEvent(type="text-delta", session_id=session_id, text=text)
             ),
@@ -393,11 +449,13 @@ class Registry:
             request_approval=lambda action, tool_call_id: self.request_approval(
                 session_id, action, tool_call_id
             ),
+            ask=lambda text, options: self.ask_me(session_id, text, options),
             issue_token=lambda: self.issue_token(session_id),
             agent_session_id=self.store.agent_session_id(session_id),
             set_agent_session_id=lambda a: self.store.set_agent_session_id(
                 session_id, a
             ),
+            note=note,
         )
         with tracing.span(
             f"invoke_agent {session.harness}",
@@ -408,12 +466,14 @@ class Registry:
                 "openinference.span.kind": "AGENT",
                 "input.value": "\n\n".join(message_text(m) for m in prompt),
             },
-        ):
+        ) as span:
             self._turn_contexts[session_id] = context.get_current()
             try:
                 await self.harnesses[session.harness].run_turn(turn)
             finally:
                 del self._turn_contexts[session_id]
+                if replies:
+                    span.set_attribute("output.value", "\n\n".join(replies))
 
     def _check_reach(self, caller: str | None, target_id: str) -> None:
         target = self.session(target_id)

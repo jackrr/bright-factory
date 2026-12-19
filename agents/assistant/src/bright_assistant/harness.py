@@ -1,7 +1,7 @@
 import asyncio
 import json
 import os
-from collections.abc import AsyncIterator, Callable, Sequence
+from collections.abc import AsyncIterator, Callable, Collection, Sequence
 from contextlib import AsyncExitStack, asynccontextmanager
 from dataclasses import dataclass, field
 from importlib.resources import files
@@ -118,6 +118,8 @@ class DeepAgentHarness:
     sessions_mcp_url: str | None = None
     mcp_servers: Sequence[HttpMcpServer | McpServerStdio] = ()
     instructions: str | None = None
+    withheld_env: Collection[str] = ()
+    """Variables of the registry's environment kept from the coder's shell."""
     harnesses: Sequence[str] = ()
     chat_model: Callable[[str | None], BaseChatModel] | None = None
     _running: dict[str, asyncio.Task] = field(default_factory=dict, init=False)
@@ -164,7 +166,8 @@ class DeepAgentHarness:
             config = {"configurable": {"thread_id": turn.session.id}}
             state = await agent.aget_state(config)
             seed = [] if state.values.get("messages") else _messages(turn.history())
-            graph_input: Any = {"messages": [*seed, *_messages(turn.prompt)]}
+            note = [HumanMessage(turn.note)] if turn.note else []
+            graph_input: Any = {"messages": [*seed, *note, *_messages(turn.prompt)]}
             while interrupts := await self._stream(agent, graph_input, config, turn, reply):
                 graph_input = Command(resume=await _decide(interrupts, turn))
 
@@ -217,7 +220,8 @@ class DeepAgentHarness:
 
     def _backend(self) -> Any:
         if self.profile.backend == "shell":
-            return LocalShellBackend(root_dir=self.cwd, inherit_env=True)
+            env = {k: v for k, v in os.environ.items() if k not in self.withheld_env}
+            return LocalShellBackend(root_dir=self.cwd, env=env)
         return StateBackend()
 
     @asynccontextmanager
