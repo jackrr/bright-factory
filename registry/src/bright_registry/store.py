@@ -68,7 +68,8 @@ CREATE TABLE IF NOT EXISTS reads (
 CREATE TABLE IF NOT EXISTS loops (
   name TEXT PRIMARY KEY,
   definition TEXT NOT NULL,
-  created_at TEXT NOT NULL
+  created_at TEXT NOT NULL,
+  seeded INTEGER NOT NULL DEFAULT 0
 );
 
 CREATE TABLE IF NOT EXISTS loop_runs (
@@ -375,13 +376,28 @@ class Store:
         ).fetchone()
         return row and (row[0], datetime.fromisoformat(row[1]))
 
-    def put_loop(self, name: str, definition: str) -> None:
+    def put_loop(self, name: str, definition: str, seeded: bool = False) -> None:
         """Saving over a loop keeps when it was first saved."""
         self.db.execute(
-            "INSERT INTO loops (name, definition, created_at) VALUES (?, ?, ?) "
-            "ON CONFLICT (name) DO UPDATE SET definition = excluded.definition",
-            (name, definition, now().isoformat()),
+            "INSERT INTO loops (name, definition, created_at, seeded) VALUES (?, ?, ?, ?) "
+            "ON CONFLICT (name) DO UPDATE SET "
+            "definition = excluded.definition, seeded = excluded.seeded",
+            (name, definition, now().isoformat(), seeded),
         )
+
+    def seed_loops(self, definitions: dict[str, str]) -> None:
+        """Makes the seeded loops exactly these, by name."""
+        with self.db:
+            self.db.execute("BEGIN")
+            marks = ",".join("?" * len(definitions))
+            self.db.execute(
+                f"DELETE FROM loops WHERE seeded AND name NOT IN ({marks})", list(definitions)
+            )
+            for name, definition in definitions.items():
+                self.put_loop(name, definition, seeded=True)
+
+    def seeded_loops(self) -> set[str]:
+        return {r[0] for r in self.db.execute("SELECT name FROM loops WHERE seeded")}
 
     def delete_loop(self, name: str) -> bool:
         return self.db.execute("DELETE FROM loops WHERE name = ?", (name,)).rowcount > 0

@@ -11,7 +11,7 @@ from typing import Protocol
 from bright_protocol import Session, TextPart
 from pydantic import BaseModel, Field
 
-from bright_registry.registry import ME, Registry, RegistryError
+from bright_registry.registry import ME, Forbidden, Registry, RegistryError
 from bright_registry.store import Store
 
 log = logging.getLogger(__name__)
@@ -40,6 +40,12 @@ class Loop(BaseModel):
     harness: str | None = Field(default=None, description="Default: the registry's.")
     model: str | None = None
     enabled: bool = True
+
+
+class ListedLoop(Loop):
+    seeded: bool = Field(
+        description="Set in the registry config, which alone can change or delete it."
+    )
 
 
 @dataclass(frozen=True)
@@ -127,20 +133,36 @@ class Loops:
             task.cancel()
         await asyncio.gather(*self._tasks, return_exceptions=True)
 
-    def loops(self) -> list[Loop]:
-        return [Loop.model_validate_json(d) for d, _ in self.store.loops()]
+    def loops(self) -> list[ListedLoop]:
+        seeded = self.store.seeded_loops()
+        return [
+            ListedLoop(**loop.model_dump(), seeded=loop.name in seeded)
+            for loop in (Loop.model_validate_json(d) for d, _ in self.store.loops())
+        ]
 
     def get(self, name: str) -> Loop | None:
         row = self.store.get_loop(name)
         return row and Loop.model_validate_json(row[0])
 
+    def seed(self, loops: Collection[Loop]) -> None:
+        """Makes the loops from the config exactly these; only the config changes them."""
+        for loop in loops:
+            validate(loop, self.registry.harnesses, self.sources)
+        self.store.seed_loops({loop.name: loop.model_dump_json() for loop in loops})
+
     def save(self, loop: Loop) -> Loop:
+        self.check_editable(loop.name)
         validate(loop, self.registry.harnesses, self.sources)
         self.store.put_loop(loop.name, loop.model_dump_json())
         return loop
 
     def delete(self, name: str) -> bool:
+        self.check_editable(name)
         return self.store.delete_loop(name)
+
+    def check_editable(self, name: str) -> None:
+        if name in self.store.seeded_loops():
+            raise Forbidden(f"loop {name!r} is set in the registry config")
 
     def handle(self, event: SourceEvent) -> list[Session]:
         started = []

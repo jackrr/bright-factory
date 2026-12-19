@@ -114,7 +114,7 @@ The team's T-shirt estimates must be on; see [`mcp/linear-triage/README.md`](mcp
 
 ### Loops
 
-A loop starts a top-level session (`origin` `loop`) for each event from its source that one of its triggers matches. Loops are data, kept in the registry's database: an agent edits them with the sessions tools `list_loops`, `save_loop` and `delete_loop`, and each save or delete waits for my approval. As the service user, `bright-registry loops` prints them, `bright-registry save-loop FILE` (TOML or JSON) creates or replaces one, and `bright-registry delete-loop NAME` deletes one.
+A loop starts a top-level session (`origin` `loop`) for each event from its source that one of its triggers matches. Loops are kept in the registry's database and come two ways. **Seeded** loops are `[loop.<name>]` entries in the registry config: every start makes the seeded loops exactly those (adding, replacing, and deleting ones no longer configured), and only the config changes them. Other loops are made by agents with the sessions tools `save_loop` and `delete_loop`, each of which waits for my approval; agents cannot change or delete seeded loops. `list_loops`, and `bright-registry loops` as the service user, list them all with a `seeded` flag.
 
 A loop has a `name`, a `source`, a `prompt` (the session's task, followed by the event's fields), `triggers`, and optionally `harness`, `model` and `enabled`. Each trigger names an `event` type, may `match` event fields against regexes, and has a `dedup` template over the event's fields (default `{id}`): the loop starts no session for a key it has run before. The first trigger an event matches wins. A loop ignores events from before it was first saved.
 
@@ -133,7 +133,7 @@ services.bright-registry = {
 
 Webhooks need `/github/webhook` reachable from GitHub; without that (or without a secret), polling alone runs the loops, up to `poll_interval` late.
 
-[`agents/code-review.toml`](agents/code-review.toml) is the code review loop: it reviews a pull request when it opens or leaves draft, and again on a `/review` comment, for the repository's owner, members and collaborators only. The bot posts one review: inline comments on high-confidence, high-risk issues only, an approval when it finds none and can stand behind the change, or nothing. Load it with `sudo bright-registry save-loop ${bright-factory}/agents/code-review.toml`. Its harness's agents run unattended, so they must not stop for tool approvals.
+[`agents/code-review.toml`](agents/code-review.toml) is the code review loop: it reviews a pull request when it opens or leaves draft, and again on a `/review` comment, for the repository's owner, members and collaborators only. The bot posts one review: inline comments on high-confidence, high-risk issues only, an approval when it finds none and can stand behind the change, or nothing. Seed it with `services.bright-registry.settings.loop.code-review = builtins.fromTOML (builtins.readFile "${bright-factory}/agents/code-review.toml");`; the config key names the loop. Its harness's agents run unattended, so they must not stop for tool approvals.
 
 ### Memory (Graphiti)
 

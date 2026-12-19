@@ -11,7 +11,7 @@ from starlette.datastructures import Headers
 from starlette.responses import JSONResponse
 from starlette.types import ASGIApp, Receive, Scope, Send
 
-from bright_registry.loops import Loop, Loops, validate
+from bright_registry.loops import ListedLoop, Loop, Loops, validate
 from bright_registry.registry import Forbidden, NotFound, Registry, RegistryError
 
 PATH = "/mcp"
@@ -89,7 +89,7 @@ def create(
             return registry().share_link(_caller(ctx), url, title, kind)
 
     @server.tool()
-    async def list_loops(ctx: Context) -> list[Loop]:
+    async def list_loops(ctx: Context) -> list[ListedLoop]:
         """Every loop: on each event from its source that one of its triggers matches,
         a loop starts a new top-level session with its prompt and the event."""
         with _tool_errors():
@@ -98,8 +98,10 @@ def create(
 
     @server.tool()
     async def save_loop(loop: Loop, ctx: Context) -> Loop:
-        """Create a loop, or replace the one with its name. Waits for me to approve."""
+        """Create a loop, or replace the one with its name. Waits for me to approve.
+        Loops seeded from the registry config cannot be changed."""
         with _tool_errors():
+            loops().check_editable(loop.name)
             current = loops().get(loop.name)
             validate(loop, registry().harnesses, loops().sources)
             verb = "Replace" if current else "Create"
@@ -111,8 +113,9 @@ def create(
 
     @server.tool()
     async def delete_loop(name: str, ctx: Context) -> str:
-        """Delete a loop. Waits for me to approve."""
+        """Delete a loop. Waits for me to approve. Seeded loops cannot be deleted."""
         with _tool_errors():
+            loops().check_editable(name)
             if loops().get(name) is None:
                 raise NotFound(f"no loop {name!r}")
             await _approve(registry(), _caller(ctx), f"Delete loop {name}")
