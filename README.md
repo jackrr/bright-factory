@@ -9,7 +9,7 @@ One repo for the Bright Factory orchestrator, its protocol, agents, tools and cl
 | `protocol/` | The contract: chat API, message parts, sessions-tool schemas. JSON Schema in `protocol/schemas/` is the source of truth; Python and TypeScript types are generated from it. |
 | `registry/` | Sessions, mailboxes, routing, ACP client, sessions MCP server, chat API server and notifier. One deployable; the chat API is the registry's client-facing side, kept as its own module. |
 | `agents/assistant/` | The Deep Agents assistant and its ACP adapter. |
-| `agents/memory.md` | The instructions every agent session opens with: the memory write policy for the Graphiti MCP server, and how to handle tool failures. |
+| `agents/memory.md` | The instructions every agent session opens with: the memory write policy for the Graphiti MCP server, how to handle tool failures, and how to reply. |
 | `mcp/` | MCP servers: movies (watchlist and recommendations), linear-triage (todo capture and triage); jellyfin to come. |
 | `sandboxes/` | The sandbox launcher and the manifest format. Per-app `devcontainer.json` files stay in each app's repo; manifests point at them. |
 | `clients/tui/` | Terminal chat client. |
@@ -66,6 +66,24 @@ Agent processes get the session root as `TRACEPARENT`, and as a `traceparent` he
 Stdio MCP servers (`[mcp.<name>]`) also get the session root as `TRACEPARENT`, and, with `[tracing]`, the standard `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT`, `OTEL_SERVICE_NAME` and `OTEL_RESOURCE_ATTRIBUTES`. The movies and linear-triage servers export the MCP SDK's `tools/call` spans under it, so each of its tool calls shows up in the session's trace beside the registry's `execute_tool` span for the same call.
 
 The chat API (the registry's client protocol) is documented in [`protocol/README.md`](protocol/README.md).
+
+### opencode
+
+opencode (2.5+) hides MCP tools behind Code Mode by default: the model only sees an `execute` tool and has to write JavaScript to call them. The MCP servers the registry passes over ACP can't opt out per server, so turn Code Mode off in the harness's config, which makes every MCP tool a direct tool:
+
+```nix
+harness.opencode.env.OPENCODE_CONFIG_CONTENT = builtins.toJSON {
+  # ...
+  permission = {
+    execute = "deny";
+    # Code Mode-only built-ins that become direct tools once it is off.
+    "automation_*" = "deny";
+    "opencode_*" = "deny";
+    "generate_*" = "deny";
+    classify = "deny";
+  };
+};
+```
 
 ### Movies MCP server
 
