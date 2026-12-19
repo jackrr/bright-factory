@@ -30,6 +30,7 @@ sudo bright-registry revoke-device phone
 | `GET /inbox?archived=<bool>` | | `Inbox` |
 | `GET /harnesses` | | `Harnesses` |
 | `GET /tracing` | | `Tracing` |
+| `GET /loops` | | `Loops` |
 | `POST /sessions` | `StartRequest` | `Session` (201) |
 | `GET /sessions/{id}` | | `Conversation` |
 | `GET /sessions/{id}/transcript?after=<seq>` | | `Transcript` |
@@ -54,6 +55,7 @@ Errors are `{"detail": "..."}` with 400 (bad request, e.g. unknown harness), 401
   When a conversation becomes `needs-me`, `done` or `failed`, the registry pushes a notification to ntfy. It opens `<web_url>/sessions/<id>` in the browser client.
 - **Harnesses.** Lists the configured harnesses and the default: `default_harness` in the registry config, else the first configured.
 - **Tracing.** `ui_url` is the Phoenix UI from `[tracing] ui_url` in the registry config, or null. Each session is one trace, whose id is `Session.trace_id`; clients link it as `<ui_url>/redirects/traces/<trace_id>`, which Phoenix redirects to the trace in its project.
+- **Loops.** Lists every loop with its latest sessions, read-only; agents edit loops through the sessions MCP server.
 - **Start.** Creates a top-level session. `harness` defaults to the registry's default harness. `parts`, when given, are its first message.
 - **Send.** Works on any session in any tree, which is how a client attaches to a child and steps in. To answer a question, send to the session that asked and set `question_id`. The answer is the text of the text parts. `queued` is true when the session was mid-turn. The message then waits for the next turn, and enters the transcript (and the stream) only when that turn starts. The agent is told it was sent mid-turn, or, if a halt ended that turn, that it interrupted it; to send a queued message now, halt the session. Sending also marks the session read up to its latest message, as does deciding an approval.
 - **Approve.** When an agent asks permission for an action, its session posts an `approval` part with no `decision` and goes to `needs-me`. Approvals always come to me, even from a child session, never to its parent. `tool_call_id` names the tool call it's for, so a live client can show it on that call; a client that missed the call's `tool-call` events shows `action` instead. Deciding posts the same part with `decision` set, sent by me, and the session goes back to `working`, or to whatever else it is waiting on. A pending approval lasts only as long as the agent's turn, so after a restart deciding it returns 404.
@@ -90,9 +92,13 @@ Agents orchestrate other agents through the registry's MCP server at `/mcp` (str
 | `ask_parent` | `question` | `Asked` |
 | `answer_child` | `question_id`, `answer` | `Answered` |
 | `share_link` | `url`, optional `title`, `kind` | The posted `Message`. |
+| `list_loops` | | `Loop[]` |
+| `save_loop` | `loop` | The saved `Loop`. |
+| `delete_loop` | `name` | Text. |
 
 - **Reach.** A token reaches only its own session's parent and children. `send_to_session` takes only the caller's own children. A request without a live session token gets 401: a session's tokens are revoked when it is done or failed, and it gets a new one if I reopen it. A session can't message or answer a closed session; only I can reopen one. A refused call returns a tool error.
 - **Spawn.** The caller becomes the parent, with `origin` `agent`. `harness` defaults to the caller's. `app` is recorded as the session's `sandbox`; launching it is the sandbox registry's job.
 - **Questions.** `ask_parent` returns right away, and the agent should end its turn. The asker goes to `waiting-on-parent`, and the question arrives as the parent's next message, a `question` part. From a top-level session it comes to me, and the session goes to `needs-me`. Questions are matched by id, so several can be open at once, and the asker keeps waiting between turns until all are answered. `answer_child` answers one of them; the answer arrives as the child's next message, an `answer` part. If the parent is closed, or closes before answering, the question comes to me instead, and the asker goes to `needs-me`.
 - **Links.** ACP carries only text, so an agent shares something to open (a playlist, a PR) with `share_link`. It posts a `link` part in the caller's own conversation right away, as its own `agent` message, ahead of the turn's text reply.
 - **Status.** When a child is closed by someone other than its parent, the parent gets a `status` part, unless the parent is closed too.
+- **Loops.** Any session can list loops; each shows whether it is `seeded` from the registry config. Seeded loops cannot be saved over or deleted, and the call fails without asking me. Otherwise `save_loop` (create, or replace by name) and `delete_loop` ask me for approval first, as an `approval` part showing the new loop and, when replacing, the old one; the session is `needs-me` until I decide, and a denial is a tool error. A loop's sessions are top-level, with `origin` `loop`. See the root README.

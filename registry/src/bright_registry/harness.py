@@ -1,8 +1,12 @@
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
 from typing import Protocol
 
 from bright_protocol import Message, Part, Session, ToolCallEvent
+
+
+async def no_env(*args: object) -> Mapping[str, str]:
+    return {}
 
 
 @dataclass
@@ -20,6 +24,9 @@ class Turn:
     set_agent_session_id: Callable[[str], None]
     note: str | None = None
     """Told to the agent before the prompt, e.g. that it was sent mid-turn."""
+    env: Callable[[], Awaitable[Mapping[str, str]]] = no_env
+    """Variables for the session's agent process, read when it starts, e.g. a token
+    its loop mints."""
 
 
 class Harness(Protocol):

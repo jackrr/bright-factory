@@ -6,6 +6,9 @@ export type {
   DecideRequest,
   Harnesses,
   Inbox,
+  Loop,
+  LoopRun,
+  Loops,
   MessageEvent,
   ReadEvent,
   ReadRequest,
@@ -17,6 +20,7 @@ export type {
   TextDeltaEvent,
   ToolCallEvent,
   Tracing,
+  Trigger,
   Transcript,
 } from "./chat.ts";
 export type { Answered, Asked, Sent } from "./sessions.ts";

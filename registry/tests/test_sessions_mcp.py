@@ -1,6 +1,14 @@
+import time
+from concurrent.futures import ThreadPoolExecutor
+
+import pytest
 from conftest import idle
+from fastapi.testclient import TestClient
+from test_loops import FakeSource
 
 from bright_registry.harness import message_text
+from bright_registry.loops import Loop
+from bright_registry.main import create_app
 from bright_registry.registry import ME
 
 
@@ -54,6 +62,9 @@ def test_needs_a_session_token(client, registry):
         "ask_parent",
         "answer_child",
         "share_link",
+        "list_loops",
+        "save_loop",
+        "delete_loop",
     }
 
 
@@ -185,3 +196,91 @@ def test_share_link_posts_a_link_in_the_callers_conversation(client, registry):
         "title": "Rainy day",
         "kind": "jellyfin-playlist",
     }
+
+
+LOOP = {
+    "name": "review",
+    "source": "fake",
+    "triggers": [{"event": "opened"}],
+    "prompt": "Review it.",
+}
+
+
+@pytest.fixture
+def loop_client(registry):
+    with TestClient(create_app(registry, sources={"fake": FakeSource()})) as c:
+        yield c
+
+
+def pending_approval(client, registry, session_id):
+    def wait():
+        while not registry._approvals:
+            time.sleep(0.01)
+        approval_id, a = next(iter(registry._approvals.items()))
+        assert a.session_id == session_id
+        assert statuses(registry, session_id) == ["needs-me"]
+        return approval_id, a.part.action
+
+    return wait()
+
+
+@pytest.mark.parametrize("decision", ["approved", "denied"])
+def test_saving_a_loop_waits_for_my_approval(loop_client, registry, decision):
+    client = loop_client
+    s, token = agent_session(client, registry)
+    loops = client.app.state.loops
+    with ThreadPoolExecutor() as pool:
+        saving = pool.submit(call, client, token, "save_loop", loop=LOOP)
+        approval_id, action = pending_approval(client, registry, s.id)
+        assert action.startswith("Create loop review:\n")
+        assert loops.get("review") is None
+        client.portal.call(registry.decide, s.id, approval_id, decision)
+        result = saving.result()
+
+    if decision == "approved":
+        assert not result.get("isError")
+        assert loops.get("review").prompt == "Review it."
+        assert [lp["name"] for lp in ok(client, token, "list_loops")["result"]] == ["review"]
+    else:
+        assert "denied by me" in result["content"][0]["text"]
+        assert loops.get("review") is None
+
+
+def test_replacing_or_deleting_a_loop_shows_what_it_was(loop_client, registry):
+    client = loop_client
+    s, token = agent_session(client, registry)
+    loops = client.app.state.loops
+    client.portal.call(loops.save, Loop.model_validate(LOOP))
+    with ThreadPoolExecutor() as pool:
+        saving = pool.submit(call, client, token, "save_loop", loop={**LOOP, "prompt": "Again."})
+        approval_id, action = pending_approval(client, registry, s.id)
+        assert action.startswith("Replace loop review:\n") and "was:" in action
+        client.portal.call(registry.decide, s.id, approval_id, "approved")
+        saving.result()
+
+        deleting = pool.submit(call, client, token, "delete_loop", name="review")
+        approval_id, action = pending_approval(client, registry, s.id)
+        assert action == "Delete loop review"
+        client.portal.call(registry.decide, s.id, approval_id, "approved")
+        deleting.result()
+    assert loops.get("review") is None
+
+
+def test_a_bad_loop_is_refused_before_asking_me(loop_client, registry):
+    _, token = agent_session(loop_client, registry)
+    assert "unknown source" in error(
+        loop_client, token, "save_loop", loop={**LOOP, "source": "nope"}
+    )
+    assert not registry._approvals
+
+
+def test_seeded_loops_are_refused_without_asking_me(loop_client, registry):
+    client = loop_client
+    _, token = agent_session(client, registry)
+    client.portal.call(client.app.state.loops.seed, [Loop.model_validate(LOOP)])
+
+    assert "registry config" in error(client, token, "save_loop", loop={**LOOP, "prompt": "x"})
+    assert "registry config" in error(client, token, "delete_loop", name="review")
+    assert not registry._approvals
+    (listed,) = ok(client, token, "list_loops")["result"]
+    assert listed["seeded"] is True

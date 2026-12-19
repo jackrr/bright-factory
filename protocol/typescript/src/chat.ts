@@ -16,7 +16,7 @@ export type Attention = "needs-me" | "working" | "failed" | "done";
  * This interface was referenced by `Session`'s JSON-Schema
  * via the `definition` "Origin".
  */
-export type Origin = "me" | "agent" | "schedule" | "script";
+export type Origin = "me" | "agent" | "script" | "loop";
 /**
  * This interface was referenced by `Session`'s JSON-Schema
  * via the `definition` "SessionStatus".
@@ -130,6 +130,83 @@ export interface Tracing {
    * The Phoenix UI's base URL. A session's trace is at <ui_url>/redirects/traces/<trace_id>. Null when none is configured.
    */
   ui_url: string | null;
+}
+/**
+ * Every loop, by name.
+ *
+ * This interface was referenced by `Chat`'s JSON-Schema
+ * via the `definition` "Loops".
+ */
+export interface Loops {
+  loops: Loop[];
+}
+/**
+ * On each event from its source that one of its triggers matches, starts a top-level session with origin loop.
+ *
+ * This interface was referenced by `Chat`'s JSON-Schema
+ * via the `definition` "Loop".
+ */
+export interface Loop {
+  name: string;
+  /**
+   * Where its events come from, e.g. github.
+   */
+  source: string;
+  /**
+   * The first trigger an event matches starts a session.
+   */
+  triggers: Trigger[];
+  /**
+   * The session's task; the event's fields follow it.
+   */
+  prompt: string;
+  /**
+   * Null means the registry's default harness.
+   */
+  harness: string | null;
+  model: string | null;
+  enabled: boolean;
+  /**
+   * Set in the registry config, which alone can change or delete it.
+   */
+  seeded: boolean;
+  /**
+   * Its latest sessions, newest first, at most 20.
+   */
+  runs: LoopRun[];
+}
+/**
+ * This interface was referenced by `Chat`'s JSON-Schema
+ * via the `definition` "Trigger".
+ */
+export interface Trigger {
+  /**
+   * The source's event type, e.g. pull_request.opened.
+   */
+  event: string;
+  /**
+   * Event field -> regex the field's value must contain.
+   */
+  match: {
+    [k: string]: string;
+  };
+  /**
+   * Template over the event's fields: an event whose key the loop has already run for starts no session.
+   */
+  dedup: string;
+}
+/**
+ * A session a loop started.
+ *
+ * This interface was referenced by `Chat`'s JSON-Schema
+ * via the `definition` "LoopRun".
+ */
+export interface LoopRun {
+  /**
+   * The dedup key of the event that started it.
+   */
+  key: string;
+  session: Session;
 }
 /**
  * Starts a top-level session, optionally with a first message.

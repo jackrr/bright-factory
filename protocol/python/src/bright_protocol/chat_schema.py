@@ -55,6 +55,25 @@ class Tracing(BaseModel):
     ]
 
 
+class Trigger(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    event: Annotated[
+        str, Field(description="The source's event type, e.g. pull_request.opened.")
+    ]
+    match: Annotated[
+        dict[str, str],
+        Field(description="Event field -> regex the field's value must contain."),
+    ]
+    dedup: Annotated[
+        str,
+        Field(
+            description="Template over the event's fields: an event whose key the loop has already run for starts no session."
+        ),
+    ]
+
+
 class ReadRequest(BaseModel):
     model_config = ConfigDict(
         extra='forbid',
@@ -143,6 +162,16 @@ class Inbox(BaseModel):
     conversations: list[Conversation]
 
 
+class LoopRun(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    key: Annotated[
+        str, Field(description='The dedup key of the event that started it.')
+    ]
+    session: session_schema.Session
+
+
 class StartRequest(BaseModel):
     model_config = ConfigDict(
         extra='forbid',
@@ -171,6 +200,38 @@ class SessionEvent(BaseModel):
     session: session_schema.Session
 
 
+class Loop(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    name: str
+    source: Annotated[
+        str, Field(description='Where its events come from, e.g. github.')
+    ]
+    triggers: Annotated[
+        list[Trigger],
+        Field(description='The first trigger an event matches starts a session.'),
+    ]
+    prompt: Annotated[
+        str, Field(description="The session's task; the event's fields follow it.")
+    ]
+    harness: Annotated[
+        str | None, Field(description="Null means the registry's default harness.")
+    ]
+    model: str | None
+    enabled: bool
+    seeded: Annotated[
+        bool,
+        Field(
+            description='Set in the registry config, which alone can change or delete it.'
+        ),
+    ]
+    runs: Annotated[
+        list[LoopRun],
+        Field(description='Its latest sessions, newest first, at most 20.'),
+    ]
+
+
 class SendResponse(BaseModel):
     model_config = ConfigDict(
         extra='forbid',
@@ -191,6 +252,13 @@ class MessageEvent(BaseModel):
     type: Literal['message']
     seq: int
     message: message_schema.Message
+
+
+class Loops(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    loops: list[Loop]
 
 
 class Transcript(BaseModel):

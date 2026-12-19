@@ -85,6 +85,92 @@
         }
       }
     },
+    "Loops": {
+      "title": "Loops",
+      "description": "Every loop, by name.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["loops"],
+      "properties": {
+        "loops": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/Loop" }
+        }
+      }
+    },
+    "Loop": {
+      "title": "Loop",
+      "description": "On each event from its source that one of its triggers matches, starts a top-level session with origin loop.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "source", "triggers", "prompt", "harness", "model", "enabled", "seeded", "runs"],
+      "properties": {
+        "name": { "type": "string" },
+        "source": {
+          "type": "string",
+          "description": "Where its events come from, e.g. github."
+        },
+        "triggers": {
+          "description": "The first trigger an event matches starts a session.",
+          "type": "array",
+          "items": { "$ref": "#/$defs/Trigger" }
+        },
+        "prompt": {
+          "type": "string",
+          "description": "The session's task; the event's fields follow it."
+        },
+        "harness": {
+          "type": ["string", "null"],
+          "description": "Null means the registry's default harness."
+        },
+        "model": { "type": ["string", "null"] },
+        "enabled": { "type": "boolean" },
+        "seeded": {
+          "type": "boolean",
+          "description": "Set in the registry config, which alone can change or delete it."
+        },
+        "runs": {
+          "description": "Its latest sessions, newest first, at most 20.",
+          "type": "array",
+          "items": { "$ref": "#/$defs/LoopRun" }
+        }
+      }
+    },
+    "Trigger": {
+      "title": "Trigger",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["event", "match", "dedup"],
+      "properties": {
+        "event": {
+          "type": "string",
+          "description": "The source's event type, e.g. pull_request.opened."
+        },
+        "match": {
+          "description": "Event field -> regex the field's value must contain.",
+          "type": "object",
+          "additionalProperties": { "type": "string" }
+        },
+        "dedup": {
+          "type": "string",
+          "description": "Template over the event's fields: an event whose key the loop has already run for starts no session."
+        }
+      }
+    },
+    "LoopRun": {
+      "title": "LoopRun",
+      "description": "A session a loop started.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["key", "session"],
+      "properties": {
+        "key": {
+          "type": "string",
+          "description": "The dedup key of the event that started it."
+        },
+        "session": { "$ref": "session.schema.json" }
+      }
+    },
     "StartRequest": {
       "title": "StartRequest",
       "description": "Starts a top-level session, optionally with a first message.",

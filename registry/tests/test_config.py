@@ -151,3 +151,15 @@ def test_entry_names_must_not_collide(tmp_path):
     toml = '[harness.a]\ncommand = "x"\nmodels = ["b"]\n\n[harness.a-b]\ncommand = "y"\n'
     with pytest.raises(ValueError, match="'a-b' is configured twice"):
         load(tmp_path, toml)
+
+
+def test_github(tmp_path):
+    (tmp_path / "github-app-key").write_text("PEM\n")
+    path = tmp_path / "registry.toml"
+    path.write_text("[github]\napp_id = 7\npoll_interval = 60\n")
+    env = {"BRIGHT_REGISTRY_CONFIG": str(path), "CREDENTIALS_DIRECTORY": str(tmp_path)}
+
+    github = config.load(env).github
+    assert (github.app_id, github.private_key, github.webhook_secret) == (7, "PEM", None)
+    assert github.poll_interval == 60
+    assert config.load({"BRIGHT_REGISTRY_CONFIG": str(path)}).github.private_key is None
