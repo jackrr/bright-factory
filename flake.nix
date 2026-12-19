@@ -43,7 +43,10 @@
     in
     {
       packages.${system} = rec {
-        registry = pythonSet.mkVirtualEnv "bright-registry-env" { bright-registry = [ ]; };
+        registry = pythonSet.mkVirtualEnv "bright-registry-env" {
+          bright-registry = [ ];
+          bright-assistant = [ ];
+        };
         movies = pythonSet.mkVirtualEnv "movies-env" { movies = [ ]; };
         protocol-types = protocolTypes;
         web = import ./nix/web.nix { inherit pkgs; src = ./.; };

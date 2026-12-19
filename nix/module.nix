@@ -68,7 +68,7 @@ in
       type = lib.types.nullOr lib.types.str;
       default = null;
       example = "/run/secrets/bright-registry.env";
-      description = "Environment file for the service and the agents it starts, e.g. CLAUDE_CODE_OAUTH_TOKEN=... or ANTHROPIC_API_KEY=...";
+      description = "Environment file for the service and the agents it starts, e.g. CLAUDE_CODE_OAUTH_TOKEN=..., ANTHROPIC_API_KEY=... or GATEWAY_API_KEY=...";
     };
 
     readWritePaths = lib.mkOption {

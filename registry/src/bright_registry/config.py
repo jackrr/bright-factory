@@ -1,11 +1,12 @@
 import os
 import tomllib
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 from acp.schema import EnvVariable, HttpHeader, HttpMcpServer, McpServerStdio
 
 from bright_registry.acp import AcpHarness
+from bright_registry.harness import Harness
 
 
 @dataclass
@@ -23,7 +24,7 @@ class TracingConfig:
 @dataclass
 class Config:
     db: Path
-    harnesses: dict[str, AcpHarness] = field(default_factory=dict)
+    harnesses: dict[str, Harness] = field(default_factory=dict)
     default_harness: str | None = None
     ntfy: NtfyConfig | None = None
     tracing: TracingConfig | None = None
@@ -38,13 +39,30 @@ def load(env: dict[str, str] = os.environ) -> Config:
     sessions_mcp_url = "http://127.0.0.1:8100/mcp"
     web_url = "https://bright.example"  # the browser client, for push deep links
     web_root = "/path/to/clients/web/dist"  # the built browser client, served at /
-    default_harness = "claude-code"  # default: the first [harness.*]
+    default_harness = "assistant-local"  # default: the first [harness.*] entry
+    checkpoints = "/var/lib/bright-registry/checkpoints.db"  # Deep Agents threads; default: beside db
 
-    [harness.claude-code]
+    # Each harness with models becomes one entry per model, named {harness}-{model}.
+
+    [harness.claude-code]  # an ACP agent
     command = "claude-agent-acp"
     args = []
     cwd = "/srv/work"
     env = { }
+    models = ["sonnet", "opus"]  # optional
+    model_env = "ANTHROPIC_MODEL"  # the variable that names each entry's model; this is the default
+
+    [harness.assistant]  # a Deep Agents graph, run in the registry's process
+    type = "deepagents"
+    profile = "assistant"  # assistant or coder; default: the harness's name
+    models = ["local"]  # gateway model names
+    approve = []  # tools that wait for my approval; default: the profile's
+    cwd = "/srv/work"  # the coder's working directory
+
+    [gateway]  # the OpenAI-compatible model gateway Deep Agents harnesses call
+    url = "http://127.0.0.1:4000/v1"
+    api_key_env = "GATEWAY_API_KEY"  # this is the default
+    max_tokens = 8192
 
     [tracing]
     endpoint = "http://127.0.0.1:6007/v1/traces"  # OTLP/HTTP, e.g. Phoenix
@@ -75,23 +93,38 @@ def load(env: dict[str, str] = os.environ) -> Config:
     mcp_servers = [
         _mcp_server(name, m, env, tracing) for name, m in raw.get("mcp", {}).items()
     ]
-    harnesses = {
-        name: AcpHarness(
-            command=h["command"],
-            args=h.get("args", []),
+    db = Path(raw.get("db", state_dir / "registry.db"))
+    entries = {
+        f"{name}-{model}" if model else name: (name, h, model)
+        for name, h in raw.get("harness", {}).items()
+        for model in h.get("models") or [None]
+    }
+    deepagents = None
+    harnesses: dict[str, Harness] = {}
+    for entry, (name, h, model) in entries.items():
+        common = dict(
             cwd=h.get("cwd", os.getcwd()),
-            env=h.get("env", {}),
             sessions_mcp_url=h.get("sessions_mcp_url", mcp_url),
             mcp_servers=mcp_servers,
             instructions=raw.get("instructions"),
         )
-        for name, h in raw.get("harness", {}).items()
-    }
+        if h.get("type", "acp") == "deepagents":
+            if deepagents is None:
+                deepagents = _DeepAgents(raw, env, db)
+            harnesses[entry] = deepagents.harness(entry, name, h, model, list(entries), common)
+            continue
+        model_env = {h.get("model_env", "ANTHROPIC_MODEL"): model} if model else {}
+        harnesses[entry] = AcpHarness(
+            command=h["command"],
+            args=h.get("args", []),
+            env={**h.get("env", {}), **model_env},
+            **common,
+        )
     default = raw.get("default_harness", next(iter(harnesses), None))
     if default is not None and default not in harnesses:
         raise ValueError(f"default_harness {default!r} is not a configured harness")
     return Config(
-        db=Path(raw.get("db", state_dir / "registry.db")),
+        db=db,
         harnesses=harnesses,
         default_harness=default,
         ntfy=_ntfy(raw["ntfy"], env) if "ntfy" in raw else None,
@@ -124,6 +157,43 @@ def _mcp_server(
         args=raw.get("args", []),
         env=[EnvVariable(name=k, value=v) for k, v in variables.items()],
     )
+
+
+class _DeepAgents:
+    """Builds Deep Agents harness entries, which share one gateway and one checkpoint
+    database. bright_assistant is imported only when the config asks for one."""
+
+    def __init__(self, raw: dict, env: dict[str, str], db: Path):
+        import bright_assistant
+
+        self.lib = bright_assistant
+        g = raw.get("gateway")
+        self.gateway = g and bright_assistant.Gateway(
+            url=g["url"],
+            api_key=env.get(g.get("api_key_env", "GATEWAY_API_KEY")),
+            max_tokens=g.get("max_tokens", 8192),
+        )
+        self.checkpoints = bright_assistant.Checkpoints(
+            Path(raw.get("checkpoints", db.parent / "checkpoints.db"))
+        )
+
+    def harness(
+        self, entry: str, name: str, h: dict, model: str | None, entries: list[str], common: dict
+    ) -> Harness:
+        if model is None:
+            raise ValueError(f"deepagents harness {name!r} needs models")
+        profile = self.lib.PROFILES[h.get("profile", name)]
+        if "approve" in h:
+            profile = replace(profile, approve=tuple(h["approve"]))
+        return self.lib.DeepAgentHarness(
+            name=entry,
+            profile=profile,
+            model=model,
+            gateway=self.gateway,
+            checkpoints=self.checkpoints,
+            harnesses=entries,
+            **common,
+        )
 
 
 def _ntfy(raw: dict, env: dict[str, str]) -> NtfyConfig:

@@ -8,7 +8,7 @@ One repo for the Bright Factory orchestrator, its protocol, agents, tools and cl
 | --- | --- |
 | `protocol/` | The contract: chat API, message parts, sessions-tool schemas. JSON Schema in `protocol/schemas/` is the source of truth; Python and TypeScript types are generated from it. |
 | `registry/` | Sessions, mailboxes, routing, ACP client, sessions MCP server, chat API server and notifier. One deployable; the chat API is the registry's client-facing side, kept as its own module. |
-| `agents/assistant/` | The Deep Agents assistant and its ACP adapter. |
+| `agents/assistant/` | The Deep Agents harness, run in the registry's process: the assistant and coder profiles. |
 | `agents/memory.md` | The memory write policy agents are given, for the Graphiti MCP server. |
 | `mcp/` | MCP servers: movies (watchlist and recommendations); jellyfin and linear-triage to come. |
 | `sandboxes/` | The sandbox launcher and the manifest format. Per-app `devcontainer.json` files stay in each app's repo; manifests point at them. |
@@ -43,7 +43,7 @@ uv sync --all-packages
 uv run pytest
 ```
 
-The Python packages form one uv workspace (`protocol/python`, `registry`, `mcp/movies`). The browser client builds with npm; see [`clients/web/README.md`](clients/web/README.md).
+The Python packages form one uv workspace (`protocol/python`, `registry`, `mcp/movies`, `agents/assistant`). The browser client builds with npm; see [`clients/web/README.md`](clients/web/README.md).
 
 ## Build and deploy
 
@@ -63,6 +63,8 @@ With `[tracing]` in the registry config (`endpoint`, an OTLP/HTTP traces URL suc
 Agent processes get the session root as `TRACEPARENT`, and as a `traceparent` header in `ANTHROPIC_CUSTOM_HEADERS` for Claude Code, so the model gateway can file its spans in the session's trace. For opencode, set the header in its provider config: `"options": { "headers": { "traceparent": "{env:TRACEPARENT}" } }`.
 
 Stdio MCP servers (`[mcp.<name>]`) also get the session root as `TRACEPARENT`, and, with `[tracing]`, the standard `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT`, `OTEL_SERVICE_NAME` and `OTEL_RESOURCE_ATTRIBUTES`. The movies server exports the MCP SDK's `tools/call` spans under it, so each of its tool calls shows up in the session's trace beside the registry's `execute_tool` span for the same call.
+
+Deep Agents harnesses run in the registry's process, so their OpenInference spans (graph, model calls, tools) nest under each turn's `invoke_agent` span directly; they send `traceparent` to the gateway themselves. See [`agents/assistant/README.md`](agents/assistant/README.md) for their config, including the `{harness}-{model}` matrix.
 
 The chat API (the registry's client protocol) is documented in [`protocol/README.md`](protocol/README.md).
 
