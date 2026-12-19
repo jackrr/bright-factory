@@ -17,7 +17,8 @@ mcp = MCPServer(
         "whatever filters fit the question (where the user is, how much time they have, "
         "what's due, what's important, what has sat a long time), as many times as "
         "it takes, and use your judgement on what to suggest. To mark a todo done call "
-        "complete_todo; to change it, update_todo. Both take its identifier, e.g. JAC-12."
+        "complete_todo; to change it, update_todo. Both take its identifier, e.g. JAC-12. "
+        "If a call fails, tell the user; never list todos you didn't get from these tools."
     ),
 )
 

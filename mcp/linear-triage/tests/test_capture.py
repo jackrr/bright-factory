@@ -1,4 +1,6 @@
 import json
+import time
+from concurrent.futures import ThreadPoolExecutor
 
 import httpx
 import pytest
@@ -209,6 +211,41 @@ def test_a_rejected_token_is_replaced_once():
     fake.revoked.add("token-3")
     with pytest.raises(LinearError, match="rejected the OAuth app's token"):
         client.team("JAC")
+
+
+class SlowFakeLinear(FakeLinear):
+    def _handle(self, request: httpx.Request) -> httpx.Response:
+        time.sleep(0.05)
+        return super()._handle(request)
+
+
+def test_concurrent_calls_share_one_token():
+    fake = SlowFakeLinear(lambda body: TEAM_RESPONSE)
+    client = fake.client()
+
+    with ThreadPoolExecutor(4) as pool:
+        list(pool.map(lambda _: client.team("JAC"), range(4)))
+
+    assert fake.tokens_issued == 1
+
+
+def test_concurrent_401s_replace_the_token_once():
+    fake = SlowFakeLinear(lambda body: TEAM_RESPONSE)
+    client = fake.client()
+    client.team("JAC")
+    fake.revoked.add("token-1")
+
+    with ThreadPoolExecutor(4) as pool:
+        list(pool.map(lambda _: client.team("JAC"), range(4)))
+
+    assert fake.tokens_issued == 2
+
+
+def test_an_over_complex_query_is_reported_as_our_bug():
+    client, _ = linear(lambda body: {"errors": [{"message": "Query too complex"}]})
+
+    with pytest.raises(LinearError, match="linear-triage bug.*tell the user"):
+        client.open_issues("JAC")
 
 
 def test_missing_credentials_say_so():

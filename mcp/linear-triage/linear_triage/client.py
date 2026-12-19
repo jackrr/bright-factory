@@ -1,3 +1,4 @@
+import threading
 import time
 from collections.abc import Callable
 from typing import Any
@@ -21,18 +22,18 @@ ISSUE_FIELDS = """
   createdAt
   state { name type }
   project { name }
-  labels { nodes { id name parent { name } } }
+  labels(first: 20) { nodes { id name parent { name } } }
 """
 
 TEAM_QUERY = """
 query Team($key: String!) {
-  teams(filter: { key: { eq: $key } }) {
+  teams(first: 1, filter: { key: { eq: $key } }) {
     nodes {
       id
       timezone
-      labels(first: 250) { nodes { id name parent { name } } }
-      projects(first: 250) { nodes { id name description status { type } } }
-      states { nodes { id name type position } }
+      labels(first: 50) { nodes { id name parent { name } } }
+      projects(first: 50) { nodes { id name description status { type } } }
+      states(first: 10) { nodes { id name type position } }
     }
   }
 }
@@ -41,7 +42,7 @@ query Team($key: String!) {
 OPEN_ISSUES_QUERY = f"""
 query OpenIssues($key: String!, $after: String) {{
   issues(
-    first: 250
+    first: 100
     after: $after
     filter: {{
       team: {{ key: {{ eq: $key }} }}
@@ -99,8 +100,15 @@ class LinearClient:
         self._clock = clock
         self._token: str | None = None
         self._token_expires = 0.0
+        self._token_lock = threading.Lock()
 
-    def _access_token(self) -> str:
+    def _access_token(self, rejected: str | None = None) -> str:
+        with self._token_lock:
+            if self._token == rejected:
+                self._token = None
+            return self._fresh_token()
+
+    def _fresh_token(self) -> str:
         if self._token and self._clock() < self._token_expires - TOKEN_RENEW_BEFORE_SECONDS:
             return self._token
         if not (self._client_id and self._client_secret):
@@ -126,10 +134,10 @@ class LinearClient:
         return self._token
 
     def _query(self, query: str, variables: dict[str, Any]) -> dict[str, Any]:
-        response = self._post_graphql(query, variables)
+        token = self._access_token()
+        response = self._post_graphql(token, query, variables)
         if response.status_code == 401:
-            self._token = None
-            response = self._post_graphql(query, variables)
+            response = self._post_graphql(self._access_token(rejected=token), query, variables)
         if response.status_code == 401:
             raise LinearError("Linear rejected the OAuth app's token (401)")
         try:
@@ -137,13 +145,17 @@ class LinearClient:
         except ValueError:
             body = {}
         if errors := body.get("errors"):
+            if any("too complex" in e.get("message", "") for e in errors):
+                raise LinearError(
+                    "linear-triage bug: the query is over Linear's complexity limit. "
+                    "Retrying won't help; tell the user."
+                )
             raise LinearError("Linear: " + "; ".join(e.get("message", str(e)) for e in errors))
         if response.is_error or "data" not in body:
             raise LinearError(f"Linear answered {response.status_code}: {response.text[:200]}")
         return body["data"]
 
-    def _post_graphql(self, query: str, variables: dict[str, Any]) -> httpx.Response:
-        token = self._access_token()
+    def _post_graphql(self, token: str, query: str, variables: dict[str, Any]) -> httpx.Response:
         try:
             return self._client.post(
                 API_URL,
