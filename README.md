@@ -135,19 +135,7 @@ Webhooks need `/github/webhook` reachable from GitHub; without that (or without 
 
 [`agents/code-review.toml`](agents/code-review.toml) is the code review loop: it reviews a pull request when it opens or leaves draft, and again on a `/review` comment, for the repository's owner, members and collaborators only. It first reacts 👀 to the `/review` comment, or to the pull request when it opens. The bot then posts one review: inline comments on high-confidence, high-risk issues only, an approval when it finds none and can stand behind the change, or nothing. Seed it with `services.bright-registry.settings.loop.code-review = builtins.fromTOML (builtins.readFile "${bright-factory}/agents/code-review.toml");`; the config key names the loop.
 
-Review sessions run unattended, so their harness must not ask for tool approvals: a review that asks stops at `needs-me` until I decide. The agent runs `gh` and `git` in a shell and clones into a fresh directory under `/tmp` (the service's private `/tmp`), outside the harness's `cwd`. So the harness must allow shell commands and file access outside its `cwd` without asking, e.g. for opencode:
-
-```nix
-harness.opencode.env.OPENCODE_CONFIG_CONTENT = builtins.toJSON {
-  permission = {
-    bash = "allow";
-    external_directory = "allow";
-    # ...
-  };
-};
-```
-
-For claude-code, run it in a permission mode that doesn't prompt. To keep your own conversations asking, give reviews a harness of their own (`harness = "<name>"` on the loop) configured this way.
+Review sessions run unattended, so their harness must not ask for tool approvals: a review that asks stops at `needs-me` until I decide. The agent runs `gh` and `git` in a shell and clones into a fresh directory under `/tmp` (the service's private `/tmp`), outside the harness's `cwd`. So the harness must allow shell commands and file access outside its `cwd` without asking. opencode's default policy allows both (its `shell` and `external_directory` [permissions](https://opencode.ai/docs/permissions/)), so leave them free of `ask` rules. For claude-code, run it in a permission mode that doesn't prompt. To keep your own conversations asking, give reviews a harness of their own (`harness = "<name>"` on the loop) configured this way.
 
 ### Memory (Graphiti)
 
