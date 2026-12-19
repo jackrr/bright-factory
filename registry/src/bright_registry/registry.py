@@ -2,7 +2,7 @@ import asyncio
 import logging
 import secrets
 import uuid
-from collections.abc import Mapping, Sequence
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass
 
 from bright_protocol import (
@@ -24,7 +24,7 @@ from opentelemetry.trace import Link
 
 from bright_registry import tracing
 from bright_registry.bus import Bus
-from bright_registry.harness import Harness, Turn, message_text
+from bright_registry.harness import Harness, Turn, message_text, no_env
 from bright_registry.store import Event, Question, Store, now
 
 log = logging.getLogger(__name__)
@@ -77,6 +77,8 @@ class Registry:
         self._closing: set[asyncio.Task] = set()
         self._turn_contexts: dict[str, context.Context] = {}
         self._halted: set[str] = set()
+        self.session_env: Callable[[Session], Awaitable[Mapping[str, str]]] = no_env
+        """Variables for a session's agent process beyond its harness's own."""
 
     def resume(self) -> None:
         """Wakes every session with mail left over from a previous run."""
@@ -464,6 +466,7 @@ class Registry:
                 session_id, a
             ),
             note=note,
+            env=lambda: self.session_env(session),
         )
         with tracing.span(
             f"invoke_agent {session.harness}",

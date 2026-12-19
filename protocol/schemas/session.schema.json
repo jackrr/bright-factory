@@ -27,7 +27,7 @@
     "Origin": {
       "title": "Origin",
       "type": "string",
-      "enum": ["me", "agent", "schedule", "script"]
+      "enum": ["me", "agent", "schedule", "script", "loop"]
     },
     "SessionStatus": {
       "title": "SessionStatus",

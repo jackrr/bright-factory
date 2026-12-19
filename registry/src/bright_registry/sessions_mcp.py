@@ -11,7 +11,8 @@ from starlette.datastructures import Headers
 from starlette.responses import JSONResponse
 from starlette.types import ASGIApp, Receive, Scope, Send
 
-from bright_registry.registry import Forbidden, Registry, RegistryError
+from bright_registry.loops import Loop, Loops, validate
+from bright_registry.registry import Forbidden, NotFound, Registry, RegistryError
 
 PATH = "/mcp"
 
@@ -24,7 +25,9 @@ INSTRUCTIONS = (
 )
 
 
-def create(registry: Callable[[], Registry]) -> tuple[MCPServer, ASGIApp]:
+def create(
+    registry: Callable[[], Registry], loops: Callable[[], Loops]
+) -> tuple[MCPServer, ASGIApp]:
     """The sessions MCP server and its ASGI endpoint. Every call is made as the session
     whose token it carries; run the server's session manager for the endpoint to work."""
     server = MCPServer("sessions", instructions=INSTRUCTIONS)
@@ -85,6 +88,37 @@ def create(registry: Callable[[], Registry]) -> tuple[MCPServer, ASGIApp]:
         with _tool_errors():
             return registry().share_link(_caller(ctx), url, title, kind)
 
+    @server.tool()
+    async def list_loops(ctx: Context) -> list[Loop]:
+        """Every loop: on each event from its source that one of its triggers matches,
+        a loop starts a new top-level session with its prompt and the event."""
+        with _tool_errors():
+            _caller(ctx)
+            return loops().loops()
+
+    @server.tool()
+    async def save_loop(loop: Loop, ctx: Context) -> Loop:
+        """Create a loop, or replace the one with its name. Waits for me to approve."""
+        with _tool_errors():
+            current = loops().get(loop.name)
+            validate(loop, registry().harnesses, loops().sources)
+            verb = "Replace" if current else "Create"
+            action = f"{verb} loop {loop.name}:\n{loop.model_dump_json(indent=2)}"
+            if current:
+                action += f"\n\nwas:\n{current.model_dump_json(indent=2)}"
+            await _approve(registry(), _caller(ctx), action)
+            return loops().save(loop)
+
+    @server.tool()
+    async def delete_loop(name: str, ctx: Context) -> str:
+        """Delete a loop. Waits for me to approve."""
+        with _tool_errors():
+            if loops().get(name) is None:
+                raise NotFound(f"no loop {name!r}")
+            await _approve(registry(), _caller(ctx), f"Delete loop {name}")
+            loops().delete(name)
+            return f"deleted loop {name}"
+
     server.streamable_http_app(
         streamable_http_path=PATH,
         stateless_http=True,
@@ -122,6 +156,11 @@ class _Authenticated:
             await self.app(scope, receive, send)
         finally:
             context.detach(token)
+
+
+async def _approve(registry: Registry, caller: str, action: str) -> None:
+    if not await registry.request_approval(caller, action):
+        raise Forbidden("denied by me")
 
 
 def _caller(ctx: Context) -> str:

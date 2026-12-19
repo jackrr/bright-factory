@@ -9,7 +9,7 @@
  * This interface was referenced by `Session`'s JSON-Schema
  * via the `definition` "Origin".
  */
-export type Origin = "me" | "agent" | "schedule" | "script";
+export type Origin = "me" | "agent" | "schedule" | "script" | "loop";
 /**
  * This interface was referenced by `Session`'s JSON-Schema
  * via the `definition` "SessionStatus".

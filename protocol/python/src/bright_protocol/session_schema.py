@@ -8,8 +8,10 @@ from typing import Annotated, Literal
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, RootModel
 
 
-class Origin(RootModel[Literal['me', 'agent', 'schedule', 'script']]):
-    root: Annotated[Literal['me', 'agent', 'schedule', 'script'], Field(title='Origin')]
+class Origin(RootModel[Literal['me', 'agent', 'schedule', 'script', 'loop']]):
+    root: Annotated[
+        Literal['me', 'agent', 'schedule', 'script', 'loop'], Field(title='Origin')
+    ]
 
 
 class SessionStatus(

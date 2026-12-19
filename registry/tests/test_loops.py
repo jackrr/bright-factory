@@ -1,0 +1,177 @@
+import json
+import tomllib
+from datetime import timedelta
+from pathlib import Path
+
+import pytest
+from test_registry import FakeHarness
+
+from bright_registry.github import GitHub
+from bright_registry.loops import Loop, Loops, SourceEvent, Trigger
+from bright_registry.main import main
+from bright_registry.registry import Registry, RegistryError
+from bright_registry.store import Store, now
+
+pytestmark = pytest.mark.anyio
+
+
+class FakeSource:
+    fields = ("repo", "number", "body", "draft")
+
+    def __init__(self):
+        self.envs = []
+
+    async def run(self, emit):
+        pass
+
+    async def session_env(self, event):
+        self.envs.append(event)
+        return {"TOKEN": f"for {event.fields['repo']}"}
+
+
+def event(type="opened", id="1", at=None, **fields) -> SourceEvent:
+    return SourceEvent(
+        "fake",
+        at or now(),
+        {"type": type, "id": id, "repo": "o/r", "number": "7", **fields},
+    )
+
+
+REVIEW = Loop(
+    name="review",
+    source="fake",
+    triggers=[
+        Trigger(event="opened", match={"draft": "^false$"}, dedup="{repo}#{number}"),
+        Trigger(event="comment", match={"body": r"^/review\b"}),
+    ],
+    prompt="Review it.",
+)
+
+
+@pytest.fixture
+def harness():
+    return FakeHarness()
+
+
+@pytest.fixture
+def loops(harness):
+    registry = Registry(Store(), {"fake": harness, "other": harness})
+    loops = Loops(registry, {"fake": FakeSource()})
+    loops.save(REVIEW)
+    return loops
+
+
+async def test_a_matching_event_starts_a_loop_session(loops, harness):
+    (s,) = loops.handle(event(draft="false"))
+    await loops.registry.idle()
+
+    assert (s.origin.root, s.harness, s.parent_id) == ("loop", "fake", None)
+    (prompt,) = harness.prompts(s.id)[0]
+    assert prompt.startswith("Review it.\n\nEvent from fake:\n")
+    assert "repo: o/r" in prompt and "number: 7" in prompt
+
+
+async def test_events_no_trigger_matches_start_nothing(loops):
+    assert loops.handle(event(draft="true")) == []
+    assert loops.handle(event(type="comment", body="looks good")) == []
+    assert loops.handle(event(type="closed")) == []
+
+
+async def test_dedup_key_runs_a_loop_once_per_key(loops):
+    assert len(loops.handle(event(id="a", draft="false"))) == 1
+    assert loops.handle(event(id="b", draft="false")) == []
+    assert len(loops.handle(event(type="comment", id="c1", body="/review"))) == 1
+    assert loops.handle(event(type="comment", id="c1", body="/review")) == []
+    assert len(loops.handle(event(type="comment", id="c2", body="/review please"))) == 1
+
+
+async def test_events_from_before_the_loop_are_ignored(loops):
+    assert loops.handle(event(at=now() - timedelta(days=1), draft="false")) == []
+
+
+async def test_disabled_loops_and_other_sources_are_skipped(loops):
+    loops.save(REVIEW.model_copy(update={"enabled": False}))
+    assert loops.handle(event(draft="false")) == []
+    loops.save(REVIEW)
+    other = SourceEvent("elsewhere", now(), {"type": "opened", "id": "1", "draft": "false"})
+    assert loops.handle(other) == []
+
+
+async def test_saving_over_a_loop_keeps_when_it_was_created(loops):
+    created = loops.store.get_loop("review")[1]
+    loops.save(REVIEW.model_copy(update={"prompt": "Review it harder."}))
+    assert loops.store.get_loop("review")[1] == created
+    assert loops.get("review").prompt == "Review it harder."
+
+
+async def test_loop_sessions_get_their_sources_env(loops):
+    (s,) = loops.handle(event(draft="false"))
+    assert await loops.registry.session_env(s) == {"TOKEN": "for o/r"}
+    other = loops.registry.create_session(None, harness="fake")
+    assert await loops.registry.session_env(other) == {}
+
+
+async def test_harness_and_model_come_from_the_loop(loops):
+    loops.save(REVIEW.model_copy(update={"harness": "other", "model": "opus"}))
+    (s,) = loops.handle(event(draft="false"))
+    assert (s.harness, s.model) == ("other", "opus")
+
+
+@pytest.mark.parametrize(
+    "change, error",
+    [
+        ({"source": "nope"}, "unknown source"),
+        ({"harness": "nope"}, "unknown harness"),
+        ({"triggers": []}, "at least one trigger"),
+        ({"triggers": [Trigger(event="opened", match={"color": "x"})]}, "unknown event field"),
+        ({"triggers": [Trigger(event="opened", match={"body": "("})]}, "bad regex"),
+        ({"triggers": [Trigger(event="opened", dedup="{secret}")]}, "dedup"),
+        ({"triggers": [Trigger(event="opened", dedup="{repo.__class__}")]}, "dedup"),
+    ],
+)
+async def test_save_checks_the_loop(loops, change, error):
+    with pytest.raises(RegistryError, match=error):
+        loops.save(REVIEW.model_copy(update=change))
+
+
+def test_loop_cli_saves_the_code_review_loop(tmp_path, monkeypatch, capsys):
+    db = tmp_path / "registry.db"
+    cfg = tmp_path / "registry.toml"
+    cfg.write_text(f'db = "{db}"\n[harness.claude-code]\ncommand = "x"\n[github]\napp_id = 1\n')
+    monkeypatch.setenv("BRIGHT_REGISTRY_CONFIG", str(cfg))
+    definition = Path(__file__).parents[2] / "agents" / "code-review.toml"
+
+    main(["save-loop", str(definition)])
+    main(["loops"])
+    (saved,) = json.loads(capsys.readouterr().out)
+    assert saved["name"] == "code-review" and saved["source"] == "github"
+    assert len(saved["triggers"]) == 3
+
+    bad = tmp_path / "bad.json"
+    bad.write_text(json.dumps({**saved, "harness": "nope"}))
+    with pytest.raises(SystemExit, match="unknown harness"):
+        main(["save-loop", str(bad)])
+
+    main(["delete-loop", "code-review"])
+    with pytest.raises(SystemExit):
+        main(["delete-loop", "code-review"])
+
+
+async def test_code_review_triggers():
+    definition = Path(__file__).parents[2] / "agents" / "code-review.toml"
+    loop = Loop.model_validate(tomllib.loads(definition.read_text()))
+    registry = Registry(Store(), {"claude-code": FakeHarness()})
+    loops = Loops(registry, {"github": GitHub})
+    loops.save(loop)
+
+    def gh(type, id, **fields):
+        base = {"repo": "o/r", "number": "7", "association": "OWNER", "draft": "false"}
+        return SourceEvent("github", now(), {"type": type, "id": id, **base, **fields})
+
+    assert loops.handle(gh("pull_request.opened", "o", association="NONE")) == []
+    assert loops.handle(gh("pull_request.opened", "o", draft="true")) == []
+    assert len(loops.handle(gh("pull_request.ready_for_review", "r"))) == 1
+    assert loops.handle(gh("pull_request.opened", "o")) == []
+    assert loops.handle(gh("issue_comment.created", "c1", body="/reviewer")) == []
+    assert loops.handle(gh("issue_comment.created", "c2", body="/review", association="NONE")) == []
+    assert len(loops.handle(gh("issue_comment.created", "c3", body=" /review the auth"))) == 1
