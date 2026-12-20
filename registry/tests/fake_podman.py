@@ -35,8 +35,8 @@ match args:
         save(name, running=False, socket_dir=mount.split("src=")[1].split(",")[0])
     case ["start", name]:
         save(name, running=True)
-    case ["cp", _, _]:
-        pass
+    case ["cp", src, _]:
+        (state / "cp-mode").write_text(oct(Path(src).stat().st_mode & 0o777))
     case ["rm", *_, name]:
         container(name).unlink(missing_ok=True)
     case ["exec", "-i", "--user", _, "--workdir", _, *rest]:
