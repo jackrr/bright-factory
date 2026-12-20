@@ -5,6 +5,7 @@ from mcp.server.mcpserver import MCPServer
 from linear_triage import todos, tracing
 from linear_triage.client import LinearClient, LinearError
 from linear_triage.config import Config, load_config
+from linear_triage.serve import serve
 from linear_triage.todos import Context, Priority, Size, Sort, Todo
 
 mcp = MCPServer(
@@ -212,7 +213,7 @@ def search_todos(
 
 def main() -> None:
     tracing.setup(mcp)
-    mcp.run()
+    serve(mcp)
 
 
 if __name__ == "__main__":

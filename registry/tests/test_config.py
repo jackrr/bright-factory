@@ -1,20 +1,23 @@
 import pytest
 
 from bright_registry import config
+from bright_registry.sandbox import McpServer
 
 
 def load(tmp_path, toml: str) -> config.Config:
     path = tmp_path / "registry.toml"
     path.write_text(toml)
-    return config.load({"BRIGHT_REGISTRY_CONFIG": str(path)})
+    return config.load({"BRIGHT_REGISTRY_CONFIG": str(path), "STATE_DIRECTORY": str(tmp_path)})
 
 
 HARNESSES = """
 [harness.claude-code]
 command = "claude-agent-acp"
+sandbox = { image = "localhost/bright-agent:latest" }
 
 [harness.other]
 command = "other-acp"
+sandbox = { image = "localhost/bright-agent:latest" }
 """
 
 
@@ -36,58 +39,15 @@ def test_no_harnesses_no_default(tmp_path):
     assert load(tmp_path, "").default_harness is None
 
 
-def test_mcp_servers_are_given_to_every_harness(tmp_path):
-    path = tmp_path / "registry.toml"
-    path.write_text(
-        HARNESSES
-        + """
-[mcp.movies]
-command = "movies"
-env = { MOVIES_DB_PATH = "/srv/movies.db" }
-pass_env = ["TMDB_API_KEY", "UNSET"]
-"""
-    )
-    cfg = config.load({"BRIGHT_REGISTRY_CONFIG": str(path), "TMDB_API_KEY": "k"})
-
-    for harness in cfg.harnesses.values():
-        [server] = harness.mcp_servers
-        assert server.name == "movies"
-        assert server.command == "movies"
-        assert {e.name: e.value for e in server.env} == {
-            "MOVIES_DB_PATH": "/srv/movies.db",
-            "TMDB_API_KEY": "k",
-        }
-
-
-def test_variables_passed_to_mcp_servers_are_withheld_from_agents(tmp_path):
-    cfg = load(
-        tmp_path,
-        """
-[harness.claude-code]
-command = "claude-agent-acp"
-
-[harness.other]
-command = "other-acp"
-pass_env = ["TMDB_API_KEY"]
-
-[mcp.movies]
-command = "movies"
-pass_env = ["TMDB_API_KEY"]
-""",
-    )
-
-    assert set(cfg.harnesses["claude-code"].withheld_env) == {"TMDB_API_KEY"}
-    assert set(cfg.harnesses["other"].withheld_env) == set()
-
-
-def test_http_mcp_servers_and_instructions_are_given_to_every_harness(tmp_path):
+def test_mcp_servers_and_instructions_are_given_to_every_harness(tmp_path):
     cfg = load(
         tmp_path,
         'instructions = "Recall first."\n'
         + HARNESSES
         + """
-[tracing]
-endpoint = "http://phoenix/v1/traces"
+[mcp.movies]
+url = "http://localhost/mcp"
+socket = "/run/bright-mcp/movies.sock"
 
 [mcp.graphiti]
 url = "http://127.0.0.1:8000/mcp"
@@ -97,32 +57,15 @@ headers = { Authorization = "Bearer t" }
 
     for harness in cfg.harnesses.values():
         assert harness.instructions == "Recall first."
-        [server] = harness.mcp_servers
-        assert server.name == "graphiti"
-        assert server.url == "http://127.0.0.1:8000/mcp"
-        assert {h.name: h.value for h in server.headers} == {"Authorization": "Bearer t"}
+        assert harness.mcp_servers == [
+            McpServer("movies", "http://localhost/mcp", socket="/run/bright-mcp/movies.sock"),
+            McpServer("graphiti", "http://127.0.0.1:8000/mcp", {"Authorization": "Bearer t"}),
+        ]
 
 
-def test_tracing_is_handed_to_mcp_servers(tmp_path):
-    cfg = load(
-        tmp_path,
-        HARNESSES
-        + """
-[tracing]
-endpoint = "http://phoenix/v1/traces"
-
-[mcp.movies]
-command = "movies"
-""",
-    )
-
+def test_tracing(tmp_path):
+    cfg = load(tmp_path, '[tracing]\nendpoint = "http://phoenix/v1/traces"\n')
     assert cfg.tracing == config.TracingConfig(endpoint="http://phoenix/v1/traces")
-    [server] = cfg.harnesses["other"].mcp_servers
-    assert {e.name: e.value for e in server.env} == {
-        "OTEL_EXPORTER_OTLP_TRACES_ENDPOINT": "http://phoenix/v1/traces",
-        "OTEL_SERVICE_NAME": "movies",
-        "OTEL_RESOURCE_ATTRIBUTES": "openinference.project.name=bright-factory",
-    }
 
 
 def test_models_expand_a_harness_into_one_entry_per_model(tmp_path):
@@ -133,11 +76,13 @@ def test_models_expand_a_harness_into_one_entry_per_model(tmp_path):
 command = "claude-agent-acp"
 models = ["sonnet", "opus"]
 env = { FOO = "1" }
+sandbox = { image = "i" }
 
 [harness.opencode]
 command = "opencode"
 models = ["local"]
 model_env = "OPENCODE_MODEL"
+sandbox = { image = "i" }
 """,
     )
 
@@ -148,7 +93,10 @@ model_env = "OPENCODE_MODEL"
 
 
 def test_entry_names_must_not_collide(tmp_path):
-    toml = '[harness.a]\ncommand = "x"\nmodels = ["b"]\n\n[harness.a-b]\ncommand = "y"\n'
+    toml = (
+        '[harness.a]\ncommand = "x"\nmodels = ["b"]\nsandbox = { image = "i" }\n\n'
+        '[harness.a-b]\ncommand = "y"\nsandbox = { image = "i" }\n'
+    )
     with pytest.raises(ValueError, match="'a-b' is configured twice"):
         load(tmp_path, toml)
 
@@ -187,9 +135,6 @@ headers = { Authorization = "Bearer {CLAUDE_CODE_OAUTH_TOKEN}" }
 
 [harness.claude-code.sandbox.credentials."github.com"]
 basic = { username = "x-access-token", password = "{GH_TOKEN}" }
-
-[harness.host]
-command = "other-acp"
 """
         % (tmp_path / "ca")
     )
@@ -203,4 +148,8 @@ command = "other-acp"
     assert sonnet.spec.allow == ["github.com"]
     assert sonnet.spec.upstreams["gateway"].headers == {"Authorization": "Bearer {CLAUDE_CODE_OAUTH_TOKEN}"}
     assert sonnet.spec.credentials["github.com"].basic == ("x-access-token", "{GH_TOKEN}")
-    assert cfg.harnesses["host"].sandbox is None
+
+
+def test_every_harness_is_sandboxed(tmp_path):
+    with pytest.raises(ValueError, match="'host' has no sandbox"):
+        load(tmp_path, '[harness.host]\ncommand = "other-acp"\n')

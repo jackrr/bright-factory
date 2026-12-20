@@ -3,9 +3,7 @@ import json
 import logging
 import os
 import re
-import shutil
-import tempfile
-from collections.abc import Awaitable, Callable, Collection, Mapping, Sequence
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from contextlib import AsyncExitStack
 from dataclasses import dataclass, field
 from typing import Any
@@ -28,11 +26,7 @@ from acp.schema import (
     ElicitationFormRequestMode,
     ElicitationFormSessionMode,
     ElicitationMode,
-    EnvVariable,
-    HttpHeader,
-    HttpMcpServer,
     Implementation,
-    McpServerStdio,
     PermissionOption,
     TextContentBlock,
     ToolCallProgress,
@@ -45,7 +39,8 @@ from opentelemetry.trace import Span, StatusCode
 
 from bright_registry import elicitation, tracing
 from bright_registry.harness import Turn, message_text
-from bright_registry.sandbox import PLACEHOLDER, Sandbox, agent_env, client_env
+from bright_registry.egress import Egress
+from bright_registry.sandbox import PLACEHOLDER, McpServer, Sandbox, agent_env, client_env
 
 log = logging.getLogger(__name__)
 
@@ -113,42 +108,25 @@ class _Client:
         return reply
 
 
-class _TraceFile:
-    """Where stdio MCP servers read the span to file their next request under, as a
-    traceparent: the open tool call, else the turn, else the session's root. Their
-    TRACEPARENT is fixed when they start; this follows the agent's work."""
-
-    ENV = "BRIGHT_TRACEPARENT_FILE"
-
-    def __init__(self, root: str):
-        self.root = root
-        self.dir = tempfile.mkdtemp(prefix="bright-trace-")
-        self.path = os.path.join(self.dir, "traceparent")
-        self.point(root)
-
-    def point(self, traceparent: str | None) -> None:
-        tmp = self.path + ".tmp"
-        with open(tmp, "w") as f:
-            f.write(traceparent or self.root)
-        os.replace(tmp, self.path)
-
-    def close(self) -> None:
-        shutil.rmtree(self.dir, ignore_errors=True)
-
-
 @dataclass
 class _Agent:
     stack: AsyncExitStack
     conn: ClientSideConnection
     client: _Client
     acp_session_id: str
-    trace_file: _TraceFile | None
+    egress: Egress
+    root: str | None
+    """The session's root span, as a traceparent; None without tracing."""
+
+    def point(self, traceparent: str | None) -> None:
+        """Files the agent's MCP requests under this span from now on, else the root."""
+        self.egress.traceparent = traceparent or self.root
 
 
 @dataclass
 class AcpHarness:
     """Runs one agent process per live session over ACP (stdio), in the session's
-    sandbox when the harness has one.
+    sandbox.
 
     Sessions survive restarts: the agent's ACP session id is stored and reloaded with
     session/load when the agent supports it; otherwise the transcript is replayed into
@@ -156,18 +134,12 @@ class AcpHarness:
     """
 
     command: str
+    sandbox: Sandbox
     args: Sequence[str] = ()
-    cwd: str = field(default_factory=os.getcwd)
     env: Mapping[str, str] = field(default_factory=dict)
     sessions_mcp_url: str | None = None
-    mcp_servers: Sequence[HttpMcpServer | McpServerStdio] = ()
+    mcp_servers: Sequence[McpServer] = ()
     instructions: str | None = None
-    withheld_env: Collection[str] = ()
-    """Variables of the registry's environment kept from the agent, e.g. secrets only
-    its MCP servers need."""
-    sandbox: Sandbox | None = None
-    """Without one, the agent runs on the host with the registry's environment, less
-    withheld_env."""
     _agents: dict[str, _Agent] = field(default_factory=dict, init=False)
     _unprompted: dict[str, bool] = field(default_factory=dict, init=False)
     """Sessions whose turn has not yet prompted the agent, and whether it was halted meanwhile."""
@@ -187,8 +159,7 @@ class AcpHarness:
             if not resumed:
                 fresh = True
                 replay = turn.history()
-        trace_file = agent.trace_file
-        on_span = (lambda ctx: trace_file.point(tracing.traceparent(ctx))) if trace_file else None
+        on_span = (lambda ctx: agent.point(tracing.traceparent(ctx))) if agent.root else None
         tool_spans = _ToolSpans(context.get_current(), on_span)
         try:
             agent.client.take_reply()
@@ -220,8 +191,7 @@ class AcpHarness:
             agent.client.on_tool_call = lambda u: None
             agent.client.ask = _unanswered
             tool_spans.end_all()
-            if trace_file:
-                trace_file.point(None)
+            agent.point(None)
         if reply := agent.client.take_reply():
             turn.emit([TextPart(type="text", text=reply)])
 
@@ -234,8 +204,7 @@ class AcpHarness:
     async def close(self, session_id: str) -> None:
         """The session is over: stops its agent and removes its sandbox."""
         await self._stop(session_id)
-        if self.sandbox:
-            await self.sandbox.remove(session_id)
+        await self.sandbox.remove(session_id)
 
     async def aclose(self) -> None:
         """Stops every agent; sandboxes stay for their sessions to resume in."""
@@ -247,31 +216,31 @@ class AcpHarness:
             await agent.stack.aclose()
 
     async def _start(self, turn: Turn) -> tuple[_Agent, bool]:
+        """Readies the session's sandbox and its egress proxy, and starts the agent in
+        it. The agent gets only the harness's env: the session's own variables, e.g.
+        GH_TOKEN, are placeholders whose real values the proxy's credentials can name."""
         stack = AsyncExitStack()
         client = _Client()
-        trace_file = None
-        if traceparent := _traceparent(turn.session):
-            trace_file = _TraceFile(traceparent)
-            stack.callback(trace_file.close)
+        session_id = turn.session.id
         try:
             session_env = await turn.env()
-            mcp_servers = self._mcp_servers(turn, trace_file)
-            if self.sandbox:
-                command, args, env, mcp_servers = await self._sandboxed(
-                    turn, session_env, mcp_servers, stack
-                )
-                spawn_cwd, cwd = os.getcwd(), self.sandbox.spec.cwd
-            else:
-                command, args, spawn_cwd = self.command, self.args, self.cwd
-                cwd = spawn_cwd
-                env = _trace_env({**self._env(), **session_env}, turn.session)
+            egress, mcp_servers = await self.sandbox.start(
+                session_id, self._mcp_servers(turn), {**os.environ, **session_env}
+            )
+            stack.push_async_callback(egress.close)
+            root = _traceparent(turn.session)
+            egress.traceparent = root
+            env = _trace_env(
+                {**self.env, **{k: PLACEHOLDER for k in session_env}, **agent_env()}, turn.session
+            )
+            command, *args = self.sandbox.command(session_id, self.command, self.args, env)
             conn, _ = await stack.enter_async_context(
                 spawn_agent_process(
                     client,
                     command,
                     *args,
-                    env=env,
-                    cwd=spawn_cwd,
+                    env=client_env(),
+                    cwd=os.getcwd(),
                     use_unstable_protocol=True,
                 )
             )
@@ -281,6 +250,7 @@ class AcpHarness:
                 client_info=Implementation(name="bright-registry", version="0.1.0"),
             )
             caps = init.agent_capabilities
+            cwd = self.sandbox.spec.cwd
             if turn.agent_session_id and caps and caps.load_session:
                 client.collecting = False
                 try:
@@ -289,66 +259,28 @@ class AcpHarness:
                         session_id=turn.agent_session_id,
                         mcp_servers=mcp_servers,
                     )
-                    return _Agent(stack, conn, client, turn.agent_session_id, trace_file), True
+                    return _Agent(stack, conn, client, turn.agent_session_id, egress, root), True
                 except RequestError as e:
                     # e.g. its sandbox was removed, and the agent's session with it
-                    log.warning("session %s: cannot load its agent session: %s", turn.session.id, e)
+                    log.warning("session %s: cannot load its agent session: %s", session_id, e)
                 finally:
                     client.collecting = True
             new = await conn.new_session(cwd=cwd, mcp_servers=mcp_servers)
             turn.set_agent_session_id(new.session_id)
-            return _Agent(stack, conn, client, new.session_id, trace_file), False
+            return _Agent(stack, conn, client, new.session_id, egress, root), False
         except BaseException:
             await stack.aclose()
             raise
 
-    async def _sandboxed(
-        self,
-        turn: Turn,
-        session_env: Mapping[str, str],
-        mcp_servers: list[HttpMcpServer | McpServerStdio],
-        stack: AsyncExitStack,
-    ) -> tuple[str, list[str], dict[str, str], list[HttpMcpServer | McpServerStdio]]:
-        """Readies the session's sandbox and its egress proxy. The agent gets only the
-        harness's env: the session's own variables, e.g. GH_TOKEN, are placeholders
-        whose real values the proxy's credentials can name."""
-        session_id = turn.session.id
-        egress, visible = await self.sandbox.start(
-            session_id, mcp_servers, {**os.environ, **session_env}
-        )
-        stack.push_async_callback(egress.close)
-        env = _trace_env(
-            {**self.env, **{k: PLACEHOLDER for k in session_env}, **agent_env()}, turn.session
-        )
-        command, *args = self.sandbox.command(session_id, self.command, self.args, env)
-        return command, args, client_env(), visible
-
-    def _env(self) -> dict[str, str]:
-        inherited = {k: v for k, v in os.environ.items() if k not in self.withheld_env}
-        return {**inherited, **self.env}
-
-    def _mcp_servers(
-        self, turn: Turn, trace_file: _TraceFile | None
-    ) -> list[HttpMcpServer | McpServerStdio]:
-        servers: list[HttpMcpServer | McpServerStdio] = list(self.mcp_servers)
-        if trace_file:
-            trace_env = [
-                EnvVariable(name="TRACEPARENT", value=trace_file.root),
-                EnvVariable(name=_TraceFile.ENV, value=trace_file.path),
-            ]
-            servers = [
-                s.model_copy(update={"env": [*s.env, *trace_env]})
-                if isinstance(s, McpServerStdio)
-                else s
-                for s in servers
-            ]
+    def _mcp_servers(self, turn: Turn) -> list[McpServer]:
+        servers = list(self.mcp_servers)
         if self.sessions_mcp_url:
             token = turn.issue_token()
             servers.append(
-                HttpMcpServer(
+                McpServer(
                     name="sessions",
                     url=self.sessions_mcp_url,
-                    headers=[HttpHeader(name="Authorization", value=f"Bearer {token}")],
+                    headers={"Authorization": f"Bearer {token}"},
                 )
             )
         return servers

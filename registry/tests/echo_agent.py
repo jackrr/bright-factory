@@ -42,12 +42,7 @@ class EchoAgent:
         return NewSessionResponse(session_id=session_id)
 
     async def prompt(self, session_id: str, prompt: list, **kwargs: Any) -> PromptResponse:
-        servers = ",".join(
-            f"{s.name}:{s.headers[0].value[:7] if s.headers else s.url}"
-            if hasattr(s, "headers")
-            else f"{s.name}:{s.command}"
-            for s in self.mcp[session_id]
-        )
+        servers = ",".join(f"{s.name}:{s.url}" for s in self.mcp[session_id])
         texts = " / ".join(b.text for b in prompt)
         if texts == "sleep":
             await asyncio.sleep(0.3)
@@ -90,29 +85,19 @@ class EchoAgent:
                 ),
             )
             texts = json.dumps({"action": r.action, "content": getattr(r, "content", None)})
-        if texts == "trace-file":
-            [path] = [
-                e.value
-                for s in self.mcp[session_id]
-                for e in getattr(s, "env", [])
-                if e.name == "BRIGHT_TRACEPARENT_FILE"
-            ]
+        if texts.startswith("mcp-call "):
+            route = "mcp-" + texts.removeprefix("mcp-call ")
             update = dict(session_update="tool_call_update", tool_call_id="t3")
             await self.conn.session_update(
                 session_id, ToolCallStart(session_update="tool_call", tool_call_id="t3", title="Lookup")
             )
             await asyncio.sleep(0.2)
-            during = open(path).read()
+            during = await through_proxy(route)
             await self.conn.session_update(session_id, ToolCallProgress(**update, status="completed"))
             await asyncio.sleep(0.2)
-            texts = f"{during} {open(path).read()}"
+            texts = f"{during} {await through_proxy(route)}"
         if texts.startswith("env "):
             texts = os.environ.get(texts.removeprefix("env "), "")
-        if texts.startswith("mcp-env "):
-            name = texts.removeprefix("mcp-env ")
-            texts = " ".join(
-                e.value for s in self.mcp[session_id] for e in getattr(s, "env", []) if e.name == name
-            )
         if texts == "code mode":
             code = "return await movies.search({query: 'Werwulf'})"
             update = dict(session_update="tool_call_update", tool_call_id="t4")
@@ -194,6 +179,19 @@ class EchoAgent:
 
     async def cancel(self, session_id: str, **kwargs: Any) -> None:
         self.cancelled.set()
+
+
+async def through_proxy(route: str) -> str:
+    """POSTs to an upstream of the session's proxy, with a traceparent of its own, and
+    returns the response body."""
+    reader, writer = await asyncio.open_unix_connection(os.environ["FAKE_EGRESS"])
+    writer.write(
+        f"POST /{route} HTTP/1.1\r\nHost: 127.0.0.1:3128\r\n"
+        "traceparent: forged\r\nContent-Length: 0\r\n\r\n".encode()
+    )
+    response = await reader.read()
+    writer.close()
+    return response.split(b"\r\n\r\n", 1)[1].decode()
 
 
 if __name__ == "__main__":

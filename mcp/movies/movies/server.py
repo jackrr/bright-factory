@@ -1,4 +1,7 @@
 import sqlite3
+from collections.abc import Iterator
+from contextlib import closing, contextmanager
+from functools import cache
 from typing import Annotated
 
 from mcp.server.mcpserver import MCPServer
@@ -6,6 +9,7 @@ from pydantic import Field
 
 from movies import tools, tracing
 from movies.config import load_config
+from movies.serve import serve
 from movies.storage.db import connect
 from movies.storage.repository import Film, search_films
 from movies.tmdb.client import TmdbClient
@@ -22,15 +26,17 @@ mcp = MCPServer(
     ),
 )
 
-_context: tuple[sqlite3.Connection, TmdbClient] | None = None
+
+@cache
+def _tmdb() -> TmdbClient:
+    return TmdbClient(api_key=load_config().tmdb_api_key)
 
 
-def _get_context() -> tuple[sqlite3.Connection, TmdbClient]:
-    global _context
-    if _context is None:
-        config = load_config()
-        _context = connect(config.db_path), TmdbClient(api_key=config.tmdb_api_key)
-    return _context
+@contextmanager
+def _db() -> Iterator[sqlite3.Connection]:
+    """A connection per tool call: calls run on worker threads, at the same time."""
+    with closing(connect(load_config().db_path)) as conn:
+        yield conn
 
 
 def _film_to_dict(film: Film) -> dict:
@@ -70,23 +76,23 @@ def search_movies(
     """Search the user's library (watched films and watchlist), filtered by any
     combination of watched/watchlist/liked status, rating, year, director, cast member,
     country, runtime in minutes, and TMDB genre (e.g. Comedy, Horror, Science Fiction)."""
-    conn, _ = _get_context()
-    films = search_films(
-        conn,
-        is_watched=is_watched,
-        is_watchlist=is_watchlist,
-        is_liked=is_liked,
-        min_rating=min_rating,
-        max_rating=max_rating,
-        min_year=min_year,
-        max_year=max_year,
-        director=director,
-        cast_member=cast_member,
-        country=country,
-        min_runtime=min_runtime,
-        max_runtime=max_runtime,
-        genre=genre,
-    )
+    with _db() as conn:
+        films = search_films(
+            conn,
+            is_watched=is_watched,
+            is_watchlist=is_watchlist,
+            is_liked=is_liked,
+            min_rating=min_rating,
+            max_rating=max_rating,
+            min_year=min_year,
+            max_year=max_year,
+            director=director,
+            cast_member=cast_member,
+            country=country,
+            min_runtime=min_runtime,
+            max_runtime=max_runtime,
+            genre=genre,
+        )
     return [_film_to_dict(f) for f in films]
 
 
@@ -97,8 +103,8 @@ def search_tmdb(title: str, year: int | None = None) -> list[dict]:
     closely, so when no result's title matches the one asked for, search again with
     other plausible spellings: the user may have mistyped it, or spelled it right
     and the title itself is unusual (e.g. "Werwulf", not "Werewolf")."""
-    conn, tmdb_client = _get_context()
-    return tools.search_tmdb(conn, tmdb_client, title, year)
+    with _db() as conn:
+        return tools.search_tmdb(conn, _tmdb(), title, year)
 
 
 @mcp.tool()
@@ -106,23 +112,23 @@ def get_tmdb_details(tmdb_ids: Annotated[list[int], Field(min_length=1, max_leng
     """Director, cast, genres, runtime, country and overview of films by TMDB id, with
     whether each is already watched or on the watchlist. Use it to tell apart films
     that share a title, or when the user asks about a film."""
-    conn, tmdb_client = _get_context()
-    return tools.tmdb_details(conn, tmdb_client, tmdb_ids)
+    with _db() as conn:
+        return tools.tmdb_details(conn, _tmdb(), tmdb_ids)
 
 
 @mcp.tool()
 def add_to_watchlist(tmdb_id: int) -> dict:
     """Add a film to the user's watchlist by TMDB id."""
-    conn, tmdb_client = _get_context()
-    return _film_to_dict(tools.add_to_watchlist(conn, tmdb_client, tmdb_id))
+    with _db() as conn:
+        return _film_to_dict(tools.add_to_watchlist(conn, _tmdb(), tmdb_id))
 
 
 @mcp.tool()
 def remove_from_watchlist(tmdb_id: int) -> dict | None:
     """Remove a film from the user's watchlist by TMDB id. Returns null if the film
     isn't in the library."""
-    conn, _ = _get_context()
-    film = tools.remove_from_watchlist(conn, tmdb_id)
+    with _db() as conn:
+        film = tools.remove_from_watchlist(conn, tmdb_id)
     return _film_to_dict(film) if film else None
 
 
@@ -135,16 +141,16 @@ def mark_watched(
 ) -> dict:
     """Log a film as watched by TMDB id and take it off the watchlist. rating is
     0.5-5 in half stars; watched_date is YYYY-MM-DD, default today."""
-    conn, tmdb_client = _get_context()
-    film = tools.mark_watched(
-        conn, tmdb_client, tmdb_id, rating=rating, liked=liked, watched_date=watched_date
-    )
+    with _db() as conn:
+        film = tools.mark_watched(
+            conn, _tmdb(), tmdb_id, rating=rating, liked=liked, watched_date=watched_date
+        )
     return _film_to_dict(film)
 
 
 def main() -> None:
     tracing.setup(mcp)
-    mcp.run()
+    serve(mcp)
 
 
 if __name__ == "__main__":

@@ -1,5 +1,6 @@
+import asyncio
+
 import pytest
-from acp.schema import HttpMcpServer, McpServerStdio
 from bright_protocol import TextPart
 from conftest import idle
 from opentelemetry.trace import format_span_id, format_trace_id
@@ -8,6 +9,7 @@ from test_sessions_mcp import agent_session, ok
 
 from bright_registry import tracing
 from bright_registry.registry import ME, Registry
+from bright_registry.sandbox import McpServer
 from bright_registry.store import Store
 
 
@@ -94,8 +96,8 @@ def test_questions_and_answers_are_spans(client, registry, harness, spans):
 
 
 @pytest.mark.anyio
-async def test_acp_tool_calls_are_spans_under_the_turn(spans):
-    registry = Registry(Store(), {"echo": echo_harness()})
+async def test_acp_tool_calls_are_spans_under_the_turn(spans, podman):
+    registry = Registry(Store(), {"echo": echo_harness(podman)})
     s = registry.create_session(ME, harness="echo", task=[text("read /etc/hosts")])
     await registry.idle()
     registry.send(ME, s.id, [text("env TRACEPARENT")])
@@ -116,8 +118,8 @@ async def test_acp_tool_calls_are_spans_under_the_turn(spans):
 
 
 @pytest.mark.anyio
-async def test_a_shell_call_is_named_shell_and_keeps_its_output(spans):
-    registry = Registry(Store(), {"echo": echo_harness()})
+async def test_a_shell_call_is_named_shell_and_keeps_its_output(spans, podman):
+    registry = Registry(Store(), {"echo": echo_harness(podman)})
     registry.create_session(ME, harness="echo", task=[text("run cat /etc/hosts")])
     await registry.idle()
     await registry.shutdown()
@@ -128,8 +130,8 @@ async def test_a_shell_call_is_named_shell_and_keeps_its_output(spans):
 
 
 @pytest.mark.anyio
-async def test_a_code_mode_call_is_named_execute(spans):
-    registry = Registry(Store(), {"echo": echo_harness()})
+async def test_a_code_mode_call_is_named_execute(spans, podman):
+    registry = Registry(Store(), {"echo": echo_harness(podman)})
     registry.create_session(ME, harness="echo", task=[text("code mode")])
     await registry.idle()
     await registry.shutdown()
@@ -141,29 +143,22 @@ async def test_a_code_mode_call_is_named_execute(spans):
 
 
 @pytest.mark.anyio
-async def test_stdio_mcp_servers_get_the_session_trace():
-    harness = echo_harness()
-    harness.mcp_servers = [
-        McpServerStdio(name="movies", command="movies", args=[], env=[]),
-        HttpMcpServer(type="http", name="graphiti", url="http://graphiti/mcp", headers=[]),
-    ]
+async def test_mcp_requests_carry_the_span_the_agent_is_in(spans, podman, tmp_path):
+    async def echo_traceparent(reader, writer):
+        head = (await reader.readuntil(b"\r\n\r\n")).decode()
+        [value] = [line.split(": ", 1)[1] for line in head.split("\r\n") if line.lower().startswith("traceparent:")]
+        writer.write(f"HTTP/1.1 200 OK\r\nContent-Length: {len(value)}\r\n\r\n{value}".encode())
+        writer.close()
+
+    socket = str(tmp_path / "movies.sock")
+    server = await asyncio.start_unix_server(echo_traceparent, socket)
+    harness = echo_harness(podman)
+    harness.mcp_servers = [McpServer("movies", "http://localhost/mcp", socket=socket)]
     registry = Registry(Store(), {"echo": harness})
-    s = registry.create_session(ME, harness="echo", task=[text("mcp-env TRACEPARENT")])
+    s = registry.create_session(ME, harness="echo", task=[text("mcp-call movies")])
     await registry.idle()
     await registry.shutdown()
-
-    root = format_span_id(tracing.root_span_id(s.trace_id))
-    assert replies(registry, s.id)[-1].endswith(f"00-{s.trace_id}-{root}-01")
-
-
-@pytest.mark.anyio
-async def test_stdio_mcp_servers_can_follow_the_agent_into_each_tool_call(spans):
-    harness = echo_harness()
-    harness.mcp_servers = [McpServerStdio(name="movies", command="movies", args=[], env=[])]
-    registry = Registry(Store(), {"echo": harness})
-    s = registry.create_session(ME, harness="echo", task=[text("trace-file")])
-    await registry.idle()
-    await registry.shutdown()
+    server.close()
 
     tool = one(spans, "execute_tool Lookup")
     turn = one(spans, "invoke_agent echo")

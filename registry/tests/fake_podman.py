@@ -1,5 +1,6 @@
 """Stands in for podman: keeps containers as files in FAKE_PODMAN_DIR, logs each call to
-its calls.jsonl, and runs `exec`'s command on the host with only the env it was given."""
+its calls.jsonl, and runs `exec`'s command on the host with only the env it was given,
+plus FAKE_EGRESS: the proxy's socket, which a real sandbox reaches at LISTEN."""
 
 import json
 import os
@@ -43,7 +44,8 @@ match args:
         while rest[0].startswith("--env="):
             key, _, value = rest.pop(0).removeprefix("--env=").partition("=")
             env[key] = value
-        _name, command, *command_args = rest
+        name, command, *command_args = rest
+        env["FAKE_EGRESS"] = json.loads(container(name).read_text())["socket_dir"] + "/egress.sock"
         os.execvpe(command, [command, *command_args], env)
     case _:
         sys.exit(f"fake podman: unexpected {args}")

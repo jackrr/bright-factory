@@ -1,42 +1,24 @@
 import json
 import os
 import sys
-import tempfile
 from pathlib import Path
 
 import pytest
-from acp.schema import HttpHeader, HttpMcpServer, McpServerStdio
 from bright_protocol import TextPart
 from test_acp import ECHO_AGENT, replies
 
 from bright_registry.acp import AcpHarness
-from bright_registry.egress import CA, Upstream
+from bright_registry.egress import Upstream
 from bright_registry.registry import ME, Registry
-from bright_registry.sandbox import Credential, Podman, Sandbox, SandboxSpec, fill
+from bright_registry.sandbox import Credential, McpServer, Podman, Sandbox, SandboxSpec, fill
 from bright_registry.store import Store
 
 pytestmark = pytest.mark.anyio
-
-FAKE_PODMAN = Path(__file__).parent / "fake_podman.py"
 
 
 @pytest.fixture
 def anyio_backend():
     return "asyncio"
-
-
-@pytest.fixture
-def podman(tmp_path, monkeypatch):
-    state = tmp_path / "podman"
-    state.mkdir()
-    monkeypatch.setenv("FAKE_PODMAN_DIR", str(state))
-    command = tmp_path / "podman.sh"
-    command.write_text(f'#!/bin/sh\nFAKE_PODMAN_DIR={state} exec {sys.executable} {FAKE_PODMAN} "$@"\n')
-    command.chmod(0o755)
-    with tempfile.TemporaryDirectory(prefix="sb", dir="/tmp") as sockets:
-        ca = CA(tmp_path / "ca")
-        yield Podman(dir=Path(sockets), ca=ca, command=str(command), url="unix:///podman.sock")
-        ca.close()
 
 
 def calls() -> list[list[str]]:
@@ -56,11 +38,11 @@ def sandboxed(podman: Podman) -> AcpHarness:
     )
     return AcpHarness(
         command=sys.executable,
+        sandbox=Sandbox(spec, podman),
         args=[ECHO_AGENT],
         env={"OPENCODE_CONFIG_CONTENT": "{}"},
         sessions_mcp_url="http://127.0.0.1:8100/mcp",
-        mcp_servers=[McpServerStdio(name="movies", command="movies", args=[], env=[])],
-        sandbox=Sandbox(spec, podman),
+        mcp_servers=[McpServer("movies", "http://localhost/mcp", socket="/run/bright-mcp/movies.sock")],
     )
 
 
@@ -78,7 +60,7 @@ async def test_runs_each_session_in_a_sandbox_of_its_own(podman, monkeypatch, tm
     await registry.shutdown()
 
     assert not (sockets / "egress.sock").exists()
-    servers = "[movies:socat,sessions:http://127.0.0.1:3128/mcp-sessions]"
+    servers = "[movies:http://127.0.0.1:3128/mcp-movies,sessions:http://127.0.0.1:3128/mcp-sessions]"
     assert replies(registry, s.id) == [f"{servers} ", f"{servers} http://127.0.0.1:3128"]
     [create] = [c for c in calls() if c[0] == "create"]
     assert create[:3] == ["create", "--name", f"bright-{s.id}"]
@@ -127,19 +109,24 @@ def test_policy_fills_credentials_and_hides_mcp_secrets(podman):
         },
     )
     servers = [
-        HttpMcpServer(type="http", name="graphiti", url="http://127.0.0.1:8000/mcp", headers=[HttpHeader(name="X-Key", value="k")]),
-        McpServerStdio(name="movies", command="movies", args=["--x"], env=[]),
+        McpServer("graphiti", "http://127.0.0.1:8000/mcp", {"X-Key": "k"}),
+        McpServer("movies", "http://localhost/mcp", socket="/run/bright-mcp/movies.sock"),
     ]
     policy, visible = Sandbox(spec, podman).policy(servers, {"GH_TOKEN": "t"})
 
     assert policy.credentials["api.github.com"] == {"Authorization": "token t"}
     assert policy.credentials["github.com"] == {"Authorization": "Basic eC1hY2Nlc3MtdG9rZW46dA=="}
     assert policy.credentials["api.anthropic.com"] == {}
-    assert policy.upstreams["mcp-graphiti"] == Upstream("http://127.0.0.1:8000/mcp", {"X-Key": "k"}, ["/mcp"])
-    assert policy.stdio["movies"].args == ["--x"]
-    assert visible[0].url == "http://127.0.0.1:3128/mcp-graphiti" and visible[0].headers == []
-    assert visible[1].command == "socat"
-    assert visible[1].args == ["STDIO", "PROXY:127.0.0.1:movies.stdio.bright:1,proxyport=3128"]
+    assert policy.upstreams["mcp-graphiti"] == Upstream(
+        "http://127.0.0.1:8000/mcp", {"X-Key": "k"}, ["/mcp"], traced=True
+    )
+    assert policy.upstreams["mcp-movies"] == Upstream(
+        "http://localhost/mcp", {}, ["/mcp"], socket="/run/bright-mcp/movies.sock", traced=True
+    )
+    assert [(s.name, s.url, s.headers) for s in visible] == [
+        ("graphiti", "http://127.0.0.1:3128/mcp-graphiti", []),
+        ("movies", "http://127.0.0.1:3128/mcp-movies", []),
+    ]
 
 
 def test_fill():

@@ -78,22 +78,34 @@
           touch $out
         '';
 
-        module = (nixpkgs.lib.nixosSystem {
-          inherit system;
-          modules = [
-            self.nixosModules.default
-            {
-              services.bright-registry.enable = true;
-              services.bright-registry.sandbox = {
-                enable = true;
-                images.agent = self.lib.sandboxImage pkgs { packages = [ pkgs.gh ]; };
-              };
-              boot.loader.grub.enable = false;
-              fileSystems."/" = { device = "none"; fsType = "tmpfs"; };
-              system.stateVersion = "25.11";
-            }
-          ];
-        }).config.systemd.units."bright-registry.service".unit;
+        module =
+          let
+            units = (nixpkgs.lib.nixosSystem {
+              inherit system;
+              modules = [
+                self.nixosModules.default
+                {
+                  services.bright-registry.enable = true;
+                  services.bright-registry.sandbox = {
+                    enable = true;
+                    images.agent = self.lib.sandboxImage pkgs { packages = [ pkgs.gh ]; };
+                  };
+                  services.bright-registry.mcp.movies = {
+                    package = self.packages.${system}.movies;
+                    credentials.TMDB_API_KEY = "/run/secrets/tmdb";
+                  };
+                  boot.loader.grub.enable = false;
+                  fileSystems."/" = { device = "none"; fsType = "tmpfs"; };
+                  system.stateVersion = "25.11";
+                }
+              ];
+            }).config.systemd.units;
+          in
+          pkgs.linkFarm "module" {
+            "bright-registry.service" = units."bright-registry.service".unit;
+            "bright-mcp-movies.service" = units."bright-mcp-movies.service".unit;
+            "bright-mcp-movies.socket" = units."bright-mcp-movies.socket".unit;
+          };
       };
 
       devShells.${system}.default = pkgs.mkShell {

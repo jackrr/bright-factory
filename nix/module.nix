@@ -17,6 +17,44 @@ let
   sandboxSocket = "/run/bright-sandbox/podman.sock";
   # Session directories holding the egress sockets bind-mounted into containers.
   sandboxDirs = "/run/bright-sandboxes";
+  mcpSocket = name: "/run/bright-mcp/${name}.sock";
+  tracing = cfg.settings.tracing or null;
+
+  mcpServer = { name, ... }: {
+    options = {
+      package = lib.mkOption {
+        type = lib.types.package;
+        example = lib.literalExpression "bright-factory.packages.x86_64-linux.movies";
+      };
+      command = lib.mkOption {
+        type = lib.types.str;
+        default = name;
+        description = "The package's program. It serves MCP over HTTP at /mcp on the socket systemd passes it.";
+      };
+      environment = lib.mkOption {
+        type = lib.types.attrsOf lib.types.str;
+        default = { };
+        example = { JELLYFIN_URL = "http://jellyfin.example:8096"; };
+      };
+      credentials = lib.mkOption {
+        type = lib.types.attrsOf lib.types.str;
+        default = { };
+        example = { TMDB_API_KEY = "/run/secrets/tmdb-api-key"; };
+        description = "Secret files, by credential name, passed to the server with LoadCredential. The in-repo servers read a secret from the credential named like its variable, e.g. TMDB_API_KEY.";
+      };
+      path = lib.mkOption {
+        type = lib.types.listOf lib.types.package;
+        default = [ ];
+        example = lib.literalExpression "[ pkgs.openssh ]";
+        description = "Packages on the server's PATH, e.g. for a command it runs.";
+      };
+      serviceConfig = lib.mkOption {
+        type = lib.types.attrsOf lib.types.anything;
+        default = { };
+        description = "Extra systemd service settings for the server's unit, bright-mcp-<name>.service.";
+      };
+    };
+  };
   harnesses = cfg.settings.harness or { };
   unsandboxed = lib.attrNames (lib.filterAttrs (_: h: !(h ? sandbox)) harnesses);
 
@@ -121,11 +159,13 @@ in
       description = "The GitHub App's webhook secret, passed to the service as a credential. Without it, webhooks are refused and loops rely on polling.";
     };
 
-    agentLinkerKeyFile = lib.mkOption {
-      type = lib.types.nullOr lib.types.str;
-      default = null;
-      example = "/run/secrets/agent-linker";
-      description = "SSH private key the jellyfin-mcp server links albums with, passed to the service as the credential agent-linker, at /run/credentials/bright-registry.service/agent-linker.";
+    mcp = lib.mkOption {
+      type = lib.types.attrsOf (lib.types.submodule mcpServer);
+      default = { };
+      example = lib.literalExpression ''
+        { movies = { package = bright-factory.packages.x86_64-linux.movies; credentials.TMDB_API_KEY = "/run/secrets/tmdb"; }; }
+      '';
+      description = "MCP servers for every harness's agents. Each runs as its own unit, bright-mcp-<name>.service, started on demand by its socket, /run/bright-mcp/<name>.sock, which only the registry can open. Its state directory, /var/lib/bright-mcp-<name>, is also its HOME.";
     };
 
     sandbox = {
@@ -186,8 +226,7 @@ in
           ++ lib.optional (cfg.githubAppKeyFile != null) "github-app-key:${cfg.githubAppKeyFile}"
           ++ lib.optional (
             cfg.githubWebhookSecretFile != null
-          ) "github-webhook-secret:${cfg.githubWebhookSecretFile}"
-          ++ lib.optional (cfg.agentLinkerKeyFile != null) "agent-linker:${cfg.agentLinkerKeyFile}";
+          ) "github-webhook-secret:${cfg.githubWebhookSecretFile}";
         EnvironmentFile = lib.optional (cfg.environmentFile != null) cfg.environmentFile;
         Restart = "on-failure";
 
@@ -296,6 +335,69 @@ in
         SupplementaryGroups = [ "bright-sandbox" ];
         ReadWritePaths = [ sandboxDirs ];
       };
+    };
+  })
+  (lib.mkIf (cfg.mcp != { }) {
+    services.bright-registry.settings.mcp = lib.mapAttrs (name: _: {
+      url = "http://localhost/mcp";
+      socket = mcpSocket name;
+    }) cfg.mcp;
+
+    users.groups.bright-mcp = { };
+
+    systemd.sockets = lib.mapAttrs' (name: _: lib.nameValuePair "bright-mcp-${name}" {
+      description = "Bright Factory MCP server ${name}";
+      wantedBy = [ "sockets.target" ];
+      listenStreams = [ (mcpSocket name) ];
+      socketConfig = {
+        SocketMode = "0660";
+        SocketGroup = "bright-mcp";
+      };
+    }) cfg.mcp;
+
+    systemd.services = lib.mapAttrs' (name: server: lib.nameValuePair "bright-mcp-${name}" {
+      description = "Bright Factory MCP server ${name}";
+      inherit (server) path;
+      environment = lib.optionalAttrs (tracing != null) {
+        OTEL_EXPORTER_OTLP_TRACES_ENDPOINT = tracing.endpoint;
+        OTEL_SERVICE_NAME = name;
+        OTEL_RESOURCE_ATTRIBUTES = "openinference.project.name=${tracing.project or "bright-factory"}";
+      } // { HOME = "/var/lib/bright-mcp-${name}"; } // server.environment;
+      serviceConfig = lib.mkMerge [
+        {
+          ExecStart = "${server.package}/bin/${server.command}";
+          LoadCredential = lib.mapAttrsToList (credential: file: "${credential}:${file}") server.credentials;
+          Restart = "on-failure";
+
+          DynamicUser = true;
+          StateDirectory = "bright-mcp-${name}";
+          WorkingDirectory = "/var/lib/bright-mcp-${name}";
+          UMask = "0077";
+
+          ProtectSystem = "strict";
+          ProtectHome = true;
+          PrivateTmp = true;
+          PrivateDevices = true;
+          NoNewPrivileges = true;
+          ProtectKernelTunables = true;
+          ProtectKernelModules = true;
+          ProtectKernelLogs = true;
+          ProtectControlGroups = true;
+          ProtectClock = true;
+          ProtectHostname = true;
+          RestrictNamespaces = true;
+          RestrictRealtime = true;
+          RestrictSUIDSGID = true;
+          LockPersonality = true;
+          RestrictAddressFamilies = [ "AF_INET" "AF_INET6" "AF_UNIX" ];
+          CapabilityBoundingSet = "";
+          SystemCallArchitectures = "native";
+          SystemCallFilter = [ "@system-service" "~@privileged" "~@resources" ];
+        }
+        server.serviceConfig
+      ];
+    }) cfg.mcp // {
+      bright-registry.serviceConfig.SupplementaryGroups = [ "bright-mcp" ];
     };
   })
   ]);
