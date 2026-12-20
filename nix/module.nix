@@ -15,6 +15,8 @@ let
   '';
 
   sandboxSocket = "/run/bright-sandbox/podman.sock";
+  # Session directories holding the egress sockets bind-mounted into containers.
+  sandboxDirs = "/run/bright-sandboxes";
   harnesses = cfg.settings.harness or { };
   unsandboxed = lib.attrNames (lib.filterAttrs (_: h: !(h ? sandbox)) harnesses);
 
@@ -220,7 +222,12 @@ in
   (lib.mkIf cfg.sandbox.enable {
     services.bright-registry.settings.sandbox = {
       url = lib.mkDefault "unix://${sandboxSocket}";
+      dir = lib.mkDefault "${sandboxDirs}/sessions";
     };
+
+    # Not the registry's RuntimeDirectory: a DynamicUser keeps that behind
+    # /run/private (0700 root), where podman can't reach the session directories.
+    systemd.tmpfiles.rules = [ "d ${sandboxDirs} 0770 bright-sandbox bright-sandbox -" ];
 
     virtualisation.podman.enable = true;
 
@@ -287,10 +294,7 @@ in
       path = [ pkgs.podman ];
       serviceConfig = {
         SupplementaryGroups = [ "bright-sandbox" ];
-        # Holds the egress sockets bind-mounted into running containers.
-        RuntimeDirectory = "bright-registry";
-        RuntimeDirectoryMode = "0755";
-        RuntimeDirectoryPreserve = true;
+        ReadWritePaths = [ sandboxDirs ];
       };
     };
   })
