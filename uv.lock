@@ -94,6 +94,8 @@ source = { editable = "registry" }
 dependencies = [
     { name = "agent-client-protocol" },
     { name = "bright-protocol" },
+    { name = "certifi" },
+    { name = "cryptography" },
     { name = "fastapi" },
     { name = "httpx" },
     { name = "mcp" },
@@ -108,6 +110,8 @@ dependencies = [
 requires-dist = [
     { name = "agent-client-protocol", specifier = ">=1.1" },
     { name = "bright-protocol", editable = "protocol/python" },
+    { name = "certifi" },
+    { name = "cryptography" },
     { name = "fastapi" },
     { name = "httpx" },
     { name = "mcp", specifier = ">=2" },

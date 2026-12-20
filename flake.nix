@@ -65,6 +65,8 @@
 
       nixosModules.default = import ./nix/module.nix self;
 
+      lib.sandboxImage = pkgs: import ./nix/sandbox-image.nix { inherit pkgs; };
+
       checks.${system} = {
         protocol-up-to-date = pkgs.runCommand "protocol-up-to-date" { } ''
           for f in ${protocolTypes}/python/*.py; do
@@ -82,6 +84,10 @@
             self.nixosModules.default
             {
               services.bright-registry.enable = true;
+              services.bright-registry.sandbox = {
+                enable = true;
+                images.agent = self.lib.sandboxImage pkgs { packages = [ pkgs.gh ]; };
+              };
               boot.loader.grub.enable = false;
               fileSystems."/" = { device = "none"; fsType = "tmpfs"; };
               system.stateVersion = "25.11";

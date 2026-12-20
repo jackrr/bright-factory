@@ -6,7 +6,9 @@ from pathlib import Path
 from acp.schema import EnvVariable, HttpHeader, HttpMcpServer, McpServerStdio
 
 from bright_registry.acp import AcpHarness
+from bright_registry.egress import CA, Upstream
 from bright_registry.loops import Loop
+from bright_registry.sandbox import Credential, Podman, Sandbox, SandboxSpec
 
 
 @dataclass
@@ -65,6 +67,34 @@ def load(env: dict[str, str] = os.environ) -> Config:
     models = ["sonnet", "opus"]  # optional
     model_env = "ANTHROPIC_MODEL"  # the variable that names each entry's model; this is the default
 
+    [harness.claude-code.sandbox]  # run each session's agent in a podman container of
+                                   # its own; see sandboxes/README.md
+    image = "localhost/bright-agent:latest"
+    cwd = "/home/agent"  # the agent's cwd in the sandbox; this is the default
+    user = "agent"       # this is the default
+    allow = ["github.com", "*.githubusercontent.com", "10.0.0.0/8:5432"]  # reached directly;
+                # without a :port, only 443 (or 80 for plain HTTP)
+    options = ["--memory=4g"]  # extra `podman create` options
+
+    [harness.claude-code.sandbox.upstream.gateway]  # the agent reaches it at
+                                                    # http://127.0.0.1:3128/gateway
+    url = "http://127.0.0.1:4000"
+    headers = { Authorization = "Bearer {CLAUDE_CODE_OAUTH_TOKEN}" }  # {NAME}: the
+                # registry's or the session's variable; unset leaves the header out
+    paths = ["/v1/messages"]  # path prefixes the agent may request; default: any
+    models = ["claude-*"]  # globs a request body's "model" must match; default: any
+
+    [harness.claude-code.sandbox.credentials."api.github.com"]  # HTTPS, intercepted
+    headers = { Authorization = "token {GH_TOKEN}" }
+    [harness.claude-code.sandbox.credentials."github.com"]
+    basic = { username = "x-access-token", password = "{GH_TOKEN}" }
+
+    [sandbox]  # how sandboxes run, for every harness with one
+    podman = "podman"
+    url = "unix:///run/bright-sandbox/podman.sock"  # a podman service; default: local
+    dir = "/run/bright-registry/sandbox"  # default: $RUNTIME_DIRECTORY/sandbox
+    ca_dir = "/var/lib/bright-registry/sandbox-ca"  # this is the default
+
     [tracing]
     endpoint = "http://127.0.0.1:6007/v1/traces"  # OTLP/HTTP, e.g. Phoenix
     project = "bright-factory"  # the Phoenix project; this is the default
@@ -111,7 +141,10 @@ def load(env: dict[str, str] = os.environ) -> Config:
     ]
     mcp_secrets = {k for m in raw.get("mcp", {}).values() for k in m.get("pass_env", [])}
     harnesses: dict[str, AcpHarness] = {}
+    podman = None
     for name, h in raw.get("harness", {}).items():
+        if "sandbox" in h and podman is None:
+            podman = _podman(raw.get("sandbox", {}), env, state_dir)
         for model in h.get("models") or [None]:
             entry = f"{name}-{model}" if model else name
             if entry in harnesses:
@@ -126,6 +159,7 @@ def load(env: dict[str, str] = os.environ) -> Config:
                 mcp_servers=mcp_servers,
                 instructions=raw.get("instructions"),
                 withheld_env=mcp_secrets - set(h.get("pass_env", [])),
+                sandbox=Sandbox(_spec(h["sandbox"]), podman) if "sandbox" in h else None,
             )
     default = raw.get("default_harness", next(iter(harnesses), None))
     if default is not None and default not in harnesses:
@@ -165,6 +199,38 @@ def _mcp_server(
         command=raw["command"],
         args=raw.get("args", []),
         env=[EnvVariable(name=k, value=v) for k, v in variables.items()],
+    )
+
+
+def _podman(raw: dict, env: dict[str, str], state_dir: Path) -> Podman:
+    runtime = env.get("RUNTIME_DIRECTORY")
+    default_dir = Path(runtime) / "sandbox" if runtime else state_dir / "sandbox"
+    return Podman(
+        dir=Path(raw.get("dir", default_dir)),
+        ca=CA(Path(raw.get("ca_dir", state_dir / "sandbox-ca"))),
+        command=raw.get("podman", "podman"),
+        url=raw.get("url"),
+    )
+
+
+def _spec(raw: dict) -> SandboxSpec:
+    return SandboxSpec(
+        image=raw["image"],
+        cwd=raw.get("cwd", "/home/agent"),
+        user=raw.get("user", "agent"),
+        allow=raw.get("allow", []),
+        upstreams={
+            name: Upstream(u["url"], u.get("headers", {}), u.get("paths", []), u.get("models", []))
+            for name, u in raw.get("upstream", {}).items()
+        },
+        credentials={
+            host: Credential(
+                c.get("headers", {}),
+                (c["basic"]["username"], c["basic"]["password"]) if "basic" in c else None,
+            )
+            for host, c in raw.get("credentials", {}).items()
+        },
+        options=raw.get("options", []),
     )
 
 

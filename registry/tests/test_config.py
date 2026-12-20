@@ -163,3 +163,44 @@ def test_github(tmp_path):
     assert (github.app_id, github.private_key, github.webhook_secret) == (7, "PEM", None)
     assert github.poll_interval == 60
     assert config.load({"BRIGHT_REGISTRY_CONFIG": str(path)}).github.private_key is None
+
+
+def test_sandboxed_harness(tmp_path):
+    path = tmp_path / "registry.toml"
+    path.write_text(
+        """
+[sandbox]
+url = "unix:///run/bright-sandbox/podman.sock"
+ca_dir = "%s"
+
+[harness.claude-code]
+command = "claude-agent-acp"
+models = ["sonnet", "opus"]
+
+[harness.claude-code.sandbox]
+image = "localhost/bright-agent:latest"
+allow = ["github.com"]
+
+[harness.claude-code.sandbox.upstream.gateway]
+url = "http://127.0.0.1:4000"
+headers = { Authorization = "Bearer {CLAUDE_CODE_OAUTH_TOKEN}" }
+
+[harness.claude-code.sandbox.credentials."github.com"]
+basic = { username = "x-access-token", password = "{GH_TOKEN}" }
+
+[harness.host]
+command = "other-acp"
+"""
+        % (tmp_path / "ca")
+    )
+    cfg = config.load({"BRIGHT_REGISTRY_CONFIG": str(path), "RUNTIME_DIRECTORY": "/run/bright-registry"})
+    sonnet, opus = cfg.harnesses["claude-code-sonnet"].sandbox, cfg.harnesses["claude-code-opus"].sandbox
+
+    assert sonnet.podman is opus.podman
+    assert sonnet.podman.url == "unix:///run/bright-sandbox/podman.sock"
+    assert str(sonnet.podman.dir) == "/run/bright-registry/sandbox"
+    assert sonnet.spec.image == "localhost/bright-agent:latest"
+    assert sonnet.spec.allow == ["github.com"]
+    assert sonnet.spec.upstreams["gateway"].headers == {"Authorization": "Bearer {CLAUDE_CODE_OAUTH_TOKEN}"}
+    assert sonnet.spec.credentials["github.com"].basic == ("x-access-token", "{GH_TOKEN}")
+    assert cfg.harnesses["host"].sandbox is None
