@@ -1,5 +1,3 @@
-import itertools
-import logging
 from collections.abc import AsyncIterator
 from typing import Annotated
 
@@ -29,7 +27,7 @@ from fastapi.responses import JSONResponse
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from fastapi.sse import EventSourceResponse, ServerSentEvent
 
-from bright_registry.bus import BusEvent, describe
+from bright_registry.bus import BusEvent
 from bright_registry.registry import (
     ME,
     Forbidden,
@@ -38,9 +36,6 @@ from bright_registry.registry import (
     RegistryError,
     message_event,
 )
-
-log = logging.getLogger(__name__)
-_stream_ids = itertools.count(1)
 
 ATTENTION = ["needs-me", "working", "failed", "done"]
 LOOP_RUNS = 20
@@ -156,15 +151,8 @@ async def stream(
 ) -> AsyncIterator[ServerSentEvent]:
     """The session's transcript after a seq, then its messages, text deltas and the
     status of every session in its tree, live."""
-    stream_id = next(_stream_ids)
-    after = max(after, last_event_id or 0)
-    log.info("stream %d: session %s opened after %d", stream_id, session.id, after)
-    try:
-        async for event in session_events(registry, session.id, after):
-            yield _sse(event)
-            log.info("stream %d: sent %s", stream_id, describe(event))
-    finally:
-        log.info("stream %d: closed", stream_id)
+    async for event in session_events(registry, session.id, max(after, last_event_id or 0)):
+        yield _sse(event)
 
 
 @router.get("/stream", response_class=EventSourceResponse)
