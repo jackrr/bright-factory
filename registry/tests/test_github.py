@@ -228,7 +228,7 @@ async def test_a_harness_repo_gives_its_sessions_a_token_for_it(github, api):
     async def loop_env(session):
         return {"GH_TOKEN": "loop-token"} if session.origin == "loop" else {}
 
-    env = with_repo_tokens(loop_env, github, {"dev": "o/r"})
+    env = with_repo_tokens(loop_env, {"dev": (github, "o/r")})
 
     dev = SimpleNamespace(harness="dev", origin="agent")
     assert await env(dev) == {"GH_TOKEN": "inst-token"}

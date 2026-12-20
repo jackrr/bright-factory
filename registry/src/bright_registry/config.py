@@ -32,6 +32,13 @@ class GitHubConfig:
 
 
 @dataclass
+class RepoToken:
+    repo: str
+    app: GitHubConfig | None = None
+    """None: the [github] App."""
+
+
+@dataclass
 class Config:
     db: Path
     harnesses: dict[str, AcpHarness] = field(default_factory=dict)
@@ -42,8 +49,8 @@ class Config:
     tracing: TracingConfig | None = None
     web_url: str | None = None
     web_root: Path | None = None
-    github_repos: dict[str, str] = field(default_factory=dict)
-    """The repository each harness entry's sessions get a GitHub App token for."""
+    github_repos: dict[str, RepoToken] = field(default_factory=dict)
+    """The repository, and App, each harness entry's sessions get a GitHub App token for."""
 
 
 def load(env: dict[str, str] = os.environ) -> Config:
@@ -66,6 +73,12 @@ def load(env: dict[str, str] = os.environ) -> Config:
     instructions = "..."  # given to this harness's agents after the top-level instructions
     github_repo = "owner/name"  # its sessions get GH_TOKEN, the [github] App's token for
                                 # this repository, as loop sessions do for their event's
+
+    [harness.claude-code.github]  # instead of github_repo: the token is this App's
+    app_id = 654321
+    private_key_file = "/run/secrets/dev-app.pem"  # default:
+                                                   # $CREDENTIALS_DIRECTORY/github-{harness}-app-key
+    repo = "owner/name"
 
     [harness.claude-code.sandbox]  # required: each session's agent runs in a podman
                                    # container of its own; see sandboxes/README.md
@@ -138,11 +151,12 @@ def load(env: dict[str, str] = os.environ) -> Config:
         for name, m in raw.get("mcp", {}).items()
     ]
     harnesses: dict[str, AcpHarness] = {}
-    github_repos: dict[str, str] = {}
+    github_repos: dict[str, RepoToken] = {}
     podman = None
     for name, h in raw.get("harness", {}).items():
         if "sandbox" not in h:
             raise ValueError(f"harness {name!r} has no sandbox; every agent runs sandboxed")
+        repo_token = _repo_token(name, h, "github" in raw, env)
         podman = podman or _podman(raw.get("sandbox", {}), env, state_dir)
         for model in h.get("models") or [None]:
             entry = f"{name}-{model}" if model else name
@@ -161,10 +175,8 @@ def load(env: dict[str, str] = os.environ) -> Config:
                 )
                 or None,
             )
-            if "github_repo" in h:
-                if "github" not in raw:
-                    raise ValueError(f"harness {name!r} has a github_repo but there is no [github]")
-                github_repos[entry] = h["github_repo"]
+            if repo_token:
+                github_repos[entry] = repo_token
     default = raw.get("default_harness", next(iter(harnesses), None))
     if default is not None and default not in harnesses:
         raise ValueError(f"default_harness {default!r} is not a configured harness")
@@ -216,6 +228,20 @@ def _spec(raw: dict) -> SandboxSpec:
 
 def _ntfy(raw: dict, env: dict[str, str]) -> NtfyConfig:
     return NtfyConfig(url=raw["url"], token=_secret(raw.get("token_file"), "ntfy-token", env))
+
+
+def _repo_token(name: str, h: dict, main_app: bool, env: dict[str, str]) -> RepoToken | None:
+    if "github" in h:
+        if "github_repo" in h:
+            raise ValueError(f"harness {name!r} has both github_repo and [github]")
+        g = h["github"]
+        key = _secret(g.get("private_key_file"), f"github-{name}-app-key", env)
+        return RepoToken(g["repo"], GitHubConfig(int(g["app_id"]), key))
+    if "github_repo" in h:
+        if not main_app:
+            raise ValueError(f"harness {name!r} has a github_repo but there is no [github]")
+        return RepoToken(h["github_repo"])
+    return None
 
 
 def _github(raw: dict, env: dict[str, str]) -> GitHubConfig:
