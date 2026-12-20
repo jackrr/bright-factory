@@ -17,9 +17,15 @@ test("a reply", async ({ page, shot }) => {
   await start(page, "hello");
   await expect(page.getByText("[] hello")).toBeVisible();
   await shot("reply");
-  await page.getByRole("link", { name: "Inbox" }).click();
+  await page.getByRole("button", { name: "Sessions" }).click();
   await expect(page.getByRole("heading", { name: "Inbox" })).toBeVisible();
-  await shot("inbox");
+  await expect(page.getByRole("link", { name: /^hello/ })).toHaveAttribute("aria-current", "page");
+  await shot("sidebar");
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await shot("desktop");
+  await page.locator(".row.current").getByRole("button", { name: "Archive" }).click();
+  await expect(page).toHaveURL(/\/$/);
+  await expect(page.getByRole("link", { name: /^hello/ })).toHaveCount(0);
 });
 
 test("tool calls", async ({ page, shot }) => {

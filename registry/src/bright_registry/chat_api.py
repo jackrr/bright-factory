@@ -215,6 +215,8 @@ async def unarchive(session_id: str, registry: Reg) -> Response:
 def conversation(registry: Registry, session: Session) -> Conversation:
     tree = registry.store.descendants(session.id)
     read = registry.store.read_seq(session.id)
+    root = registry.root(session.id)
+    loop, loop_key = registry.store.loop_of(root.id) or (None, None)
     return Conversation(
         session=session,
         tree=tree,
@@ -222,7 +224,9 @@ def conversation(registry: Registry, session: Session) -> Conversation:
         last_seq=registry.store.last_seq([session.id, *(s.id for s in tree)]),
         read_seq=read,
         unread=(registry.store.last_seq_not_from_me(session.id) or 0) > read,
-        archived=registry.store.archived(registry.root(session.id).id),
+        archived=registry.store.archived(root.id),
+        loop=loop,
+        loop_key=loop_key,
     )
 
 

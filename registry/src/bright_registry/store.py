@@ -439,6 +439,13 @@ class Store:
             (loop, limit),
         ).fetchall()
 
+    def loop_of(self, session_id: str) -> tuple[str, str] | None:
+        """(loop, key) of the loop run that started the session."""
+        row = self.db.execute(
+            "SELECT loop, key FROM loop_runs WHERE session_id = ?", (session_id,)
+        ).fetchone()
+        return row and (row[0], row[1])
+
     def loop_run_event(self, session_id: str) -> str | None:
         row = self.db.execute(
             "SELECT event FROM loop_runs WHERE session_id = ?", (session_id,)

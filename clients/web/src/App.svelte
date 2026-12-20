@@ -2,10 +2,12 @@
   import { Api } from "./api.ts";
   import Conversation from "./Conversation.svelte";
   import { setApi } from "./context.ts";
-  import Inbox from "./Inbox.svelte";
   import Login from "./Login.svelte";
   import Loops from "./Loops.svelte";
+  import { menu } from "./menu.svelte.ts";
+  import NewChat from "./NewChat.svelte";
   import { follow, router } from "./router.svelte.ts";
+  import Sidebar from "./Sidebar.svelte";
   import { storage } from "./storage.ts";
 
   const TOKEN_KEY = "bright.token";
@@ -27,6 +29,11 @@
     storage.set(TOKEN_KEY, t);
     token = t;
   }
+
+  $effect(() => {
+    void router.route;
+    menu.open = false;
+  });
 </script>
 
 {#if !api}
@@ -34,14 +41,17 @@
 {:else}
   <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
   <div class="app" onclick={follow}>
-    {#if router.route.name === "session"}
-      {#key router.route.id}
-        <Conversation id={router.route.id} />
-      {/key}
-    {:else if router.route.name === "loops"}
-      <Loops />
-    {:else}
-      <Inbox />
-    {/if}
+    <Sidebar />
+    <div class="pane">
+      {#if router.route.name === "session"}
+        {#key router.route.id}
+          <Conversation id={router.route.id} />
+        {/key}
+      {:else if router.route.name === "loops"}
+        <Loops />
+      {:else}
+        <NewChat />
+      {/if}
+    </div>
   </div>
 {/if}

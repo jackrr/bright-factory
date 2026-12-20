@@ -4,6 +4,7 @@
   import { useApi } from "./context.ts";
   import { apply, initial, lastSeq, tree, type Live } from "./live.ts";
   import PartView from "./Part.svelte";
+  import MenuButton from "./MenuButton.svelte";
   import { navigate } from "./router.svelte.ts";
   import ToolCall from "./ToolCall.svelte";
   import { markdown, shortId } from "./ui.ts";
@@ -135,7 +136,7 @@
 {#if error}
   <div class="view">
     <header class="bar">
-      <a href="/" class="back" aria-label="Inbox">‹</a>
+      <MenuButton />
       <h1>Conversation</h1>
     </header>
     <p class="error pad">{error}</p>
@@ -145,11 +146,10 @@
 {:else}
   <div class="view">
     <header class="bar">
-      <a
-        href={session.parent_id ? `/sessions/${session.parent_id}` : "/"}
-        class="back"
-        aria-label={session.parent_id ? "Parent session" : "Inbox"}>‹</a
-      >
+      <MenuButton />
+      {#if session.parent_id}
+        <a href="/sessions/{session.parent_id}" class="back" aria-label="Parent session">‹</a>
+      {/if}
       <div class="bar-title">
         <h1>{session.harness}</h1>
         <span class="meta">{shortId(session.id)}{session.parent_id ? " · child session" : ""}</span>

@@ -41,6 +41,7 @@ const loops = {
 test("loops", async ({ page, shot }) => {
   await page.route("**/api/v1/loops", (r) => r.fulfill({ json: loops }));
   await page.goto("/");
+  await page.getByRole("button", { name: "Sessions" }).click();
   await page.getByRole("link", { name: "Loops" }).click();
   await expect(page.getByRole("heading", { name: "code-review" })).toBeVisible();
   await expect(page.getByText("acme/widgets#12")).toBeVisible();

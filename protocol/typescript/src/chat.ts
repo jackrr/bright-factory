@@ -76,6 +76,14 @@ export interface Conversation {
    * I archived the conversation, so the inbox leaves it out.
    */
   archived: boolean;
+  /**
+   * The loop that started the conversation's top-level session; null when none did.
+   */
+  loop: string | null;
+  /**
+   * The dedup key of the event that started it, as in LoopRun; null when no loop did.
+   */
+  loop_key: string | null;
 }
 /**
  * A registry session record. Sessions form a tree through parent_id.

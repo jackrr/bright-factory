@@ -424,3 +424,17 @@ def test_archive_leaves_a_conversation_out_of_the_inbox(client, registry):
     assert client.delete(f"/api/v1/sessions/{gone}/archive").status_code == 204
     assert sorted(ids("/api/v1/inbox")) == sorted([kept, gone])
     assert ids("/api/v1/inbox?archived=true") == []
+
+
+def test_a_conversation_names_the_loop_that_started_it(client, registry):
+    mine = client.post("/api/v1/sessions", json={}).json()["id"]
+    run = on_loop(client, registry.create_session, ME, harness="fake", origin="loop")
+    registry.store.insert_loop_run("code-review", "acme/widgets#1", run.id, "{}")
+    child = on_loop(client, registry.create_session, run.id, harness="fake")
+
+    by_id = {c["session"]["id"]: c for c in client.get("/api/v1/inbox").json()["conversations"]}
+    assert by_id[mine]["loop"] is None
+    assert by_id[run.id]["loop"] == "code-review"
+    assert by_id[run.id]["loop_key"] == "acme/widgets#1"
+    assert by_id[mine]["loop_key"] is None
+    assert client.get(f"/api/v1/sessions/{child.id}").json()["loop"] == "code-review"
