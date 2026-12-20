@@ -235,13 +235,31 @@ in
     };
     users.groups.bright-sandbox = { };
 
+    # podman chmods a socket it creates to 0600, which would lock out the
+    # registry; systemd creates it group-writable and hands it to podman.
+    systemd.sockets.bright-sandbox-podman = {
+      description = "Socket for the rootless podman that runs Bright Factory agent sandboxes";
+      wantedBy = [ "sockets.target" ];
+      listenStreams = [ sandboxSocket ];
+      socketConfig = {
+        SocketUser = "bright-sandbox";
+        SocketGroup = "bright-sandbox";
+        SocketMode = "0660";
+        DirectoryMode = "0750";
+      };
+    };
+
     # KillMode=process: containers outlive restarts of the API service.
     systemd.services.bright-sandbox-podman = {
       description = "Rootless podman for Bright Factory agent sandboxes";
       wantedBy = [ "multi-user.target" ];
+      requires = [ "bright-sandbox-podman.socket" ];
+      after = [ "bright-sandbox-podman.socket" ];
       inherit (sandboxUnit) path;
       serviceConfig = sandboxUnit.serviceConfig // {
-        ExecStart = "${pkgs.podman}/bin/podman system service --time=0 unix://${sandboxSocket}";
+        # Socket-activated: podman serves the socket systemd created, instead of
+        # creating its own, so the group can use it.
+        ExecStart = "${pkgs.podman}/bin/podman system service --time=0";
         KillMode = "process";
         UMask = "0007";
         Restart = "on-failure";
