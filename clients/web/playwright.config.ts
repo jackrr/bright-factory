@@ -1,3 +1,5 @@
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { defineConfig, devices } from "@playwright/test";
 
 const registryPort = 8199;
@@ -11,6 +13,8 @@ export default defineConfig({
   use: {
     ...devices["Pixel 7"],
     channel: "chromium",
+    // Chromium crashes at launch when $XDG_CONFIG_HOME isn't writable, as in agent sandboxes.
+    launchOptions: { env: { ...process.env, XDG_CONFIG_HOME: join(tmpdir(), "bright-e2e-config") } },
     baseURL: `http://127.0.0.1:${webPort}`,
   },
   webServer: [
