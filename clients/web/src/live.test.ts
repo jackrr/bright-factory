@@ -24,6 +24,8 @@ function conversation(root: Session, tree: Session[] = []): Conversation {
     read_seq: 0,
     unread: false,
     archived: false,
+    loop: null,
+    loop_key: null,
   };
 }
 

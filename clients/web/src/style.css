@@ -73,9 +73,10 @@ code { font-size: 0.85em; }
 .pad { padding: 1rem; }
 .error { color: var(--failed); margin: 0.5rem 0; }
 
-.app { height: 100%; max-width: 48rem; margin: 0 auto; }
+.app { height: 100%; display: flex; }
+.pane { flex: 1; min-width: 0; height: 100%; }
+.pane > .view { max-width: 60rem; margin: 0 auto; }
 @media (min-width: 64rem) {
-  .app { max-width: 72rem; }
   .timeline { padding: 1rem 1.5rem 1.5rem; }
   .msg-agent { max-width: min(100%, 60rem); }
 }
@@ -112,21 +113,9 @@ code { font-size: 0.85em; }
 .chip-failed { color: var(--failed); }
 .chip-done { color: var(--done); }
 
-.inbox { list-style: none; margin: 0; padding: 0; }
-.row {
-  display: flex;
-  align-items: center;
-  gap: 0.75rem;
-  padding: 0.85rem 1rem;
-  border-bottom: 1px solid var(--border);
-  color: inherit;
-  text-decoration: none;
-}
-.row.attention-needs-me { border-left: 4px solid var(--needs-me); padding-left: calc(1rem - 4px); }
-.row-main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 .title { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.title.unread { font-weight: 700; }
-.title.unread::before {
+.row.waiting .title { color: var(--text); font-weight: 700; }
+.row.waiting .title::before {
   content: "";
   display: inline-block;
   width: 0.5rem;
@@ -322,3 +311,90 @@ code { font-size: 0.85em; }
 .triggers li { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.3rem 0.6rem; overflow-wrap: anywhere; }
 .runs a { display: flex; align-items: center; gap: 0.6rem; padding: 0.4rem 0; color: inherit; text-decoration: none; }
 .runs .title { flex: 1; min-width: 0; }
+
+.menu { display: none; background: none; color: var(--text); font-size: 1.25rem; font-weight: 400; line-height: 1; padding: 0.2rem 0.4rem; }
+
+.sidebar {
+  width: 20rem;
+  flex: none;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  border-right: 1px solid var(--border);
+  background: var(--bg);
+}
+@media (max-width: 47.99rem) {
+  .menu { display: inline-block; }
+  .sidebar {
+    position: fixed;
+    inset: 0 auto 0 0;
+    z-index: 20;
+    width: min(20rem, 85vw);
+    transform: translateX(-100%);
+    transition: transform 0.2s ease;
+  }
+  .sidebar.open { transform: none; box-shadow: 0 0 2rem rgb(0 0 0 / 0.3); }
+  .backdrop { position: fixed; inset: 0; z-index: 10; background: rgb(0 0 0 / 0.3); }
+}
+@media (min-width: 48rem) { .backdrop { display: none; } }
+
+.sessions { list-style: none; margin: 0; padding: 0; }
+.row {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 0.45rem 0.5rem 0.45rem calc(0.35rem + var(--depth, 0) * 1rem);
+}
+.row.current { background: var(--surface); }
+.row-main { flex: 1; min-width: 0; display: flex; flex-direction: column; color: inherit; text-decoration: none; }
+.row .title { color: var(--muted); }
+.row .meta { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.row .chip { font-size: 0.68rem; padding: 0.1rem 0.45rem; }
+.twisty {
+  flex: none;
+  width: 1.1rem;
+  padding: 0;
+  background: none;
+  color: var(--muted);
+  font-weight: 400;
+  text-align: center;
+}
+.archive {
+  flex: none;
+  display: flex;
+  padding: 0.3rem;
+  border-radius: 6px;
+  background: none;
+  color: var(--muted);
+}
+.archive:hover { color: var(--text); background: var(--border); }
+@media (hover: hover) {
+  .row .archive { visibility: hidden; }
+  .row:hover .archive, .row:focus-within .archive { visibility: visible; }
+}
+
+.section-head {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  width: 100%;
+  padding: 0.6rem 0.5rem 0.4rem 0.35rem;
+  border-top: 1px solid var(--border);
+  border-radius: 0;
+  background: none;
+  color: var(--muted);
+  text-align: left;
+}
+.section-head.waiting { color: var(--text); }
+.section-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.loop-section:first-child .section-head { border-top: 0; }
+
+.sidebar-foot {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem;
+  padding: 0.5rem 0.5rem calc(env(safe-area-inset-bottom) + 0.5rem);
+  border-top: 1px solid var(--border);
+}
+
+.empty { display: flex; align-items: center; justify-content: center; }

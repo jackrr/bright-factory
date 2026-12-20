@@ -45,7 +45,7 @@ sudo bright-registry revoke-device phone
 
 Errors are `{"detail": "..."}` with 400 (bad request, e.g. unknown harness), 401, 403 or 404.
 
-- **Inbox.** Lists the top-level sessions (`parent_id` null) that aren't archived, each with its tree, ordered by `attention`. Within each attention, the newest activity comes first. `unread` is true when the top-level transcript has a message I didn't send after `read_seq`.
+- **Inbox.** Lists the top-level sessions (`parent_id` null) that aren't archived, each with its tree, ordered by `attention`. Within each attention, the newest activity comes first. `unread` is true when the top-level transcript has a message I didn't send after `read_seq`. `loop` and `loop_key` name the loop and dedup key of the run that started the top-level session, or are null.
 - **Attention.** Each `Conversation` carries one, from its whole tree:
   - `needs-me`: some session in the tree needs me (a question or an approval).
   - `working`: some session is working, waiting on its parent, or mid-turn.

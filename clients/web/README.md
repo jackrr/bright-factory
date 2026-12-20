@@ -2,9 +2,10 @@
 
 Browser chat client (TypeScript, Svelte 5, Vite), a thin client on the [chat API](../../protocol/README.md). Phone-first; wider on desktop.
 
-- **Inbox** (`/`): top-level conversations by attention, `needs-me` first, with unread marks. Follows `GET /stream` and refetches on change. Start a conversation from the composer.
+- **Sidebar**: conversations, beside the open one on wide screens and in a drawer (☰) on narrow ones. Mine come first, then one collapsible section per loop, each by newest activity. Sub-sessions nest under their top-level session. Ones that need me or have unread messages are bold; the rest are gray. Sections and sub-session trees open on their own when they hold something waiting or the open session. Each row has an archive button. Follows `GET /stream` and refetches on change.
+- **New chat** (`/`): starts a conversation from the composer.
 - **Conversation** (`/sessions/<id>`): replays the transcript, then streams live: text deltas and tool calls while a turn runs, then the finished message. Renders agent text as Markdown (raw HTML escaped), and links, files, artifacts, questions (answer in place), approvals (approve or deny) and status parts. Marks the session read while it is on screen.
-- **Loops** (`/loops`, linked from the inbox): every loop, seeded or agent-made, with its triggers, prompt and latest sessions. Read-only; agents edit loops through the sessions MCP server.
+- **Loops** (`/loops`, linked from the sidebar): every loop, seeded or agent-made, with its triggers, prompt and latest sessions. Read-only; agents edit loops through the sessions MCP server.
 - **Tool calls**: when a turn ends, its streamed tool calls stay in the timeline as a collapsed "N tool calls" section before the reply. They live only in this browser tab: they aren't stored, so a reload or a later visit doesn't show them.
 - **Trace**: with `[tracing] ui_url` set in the registry config, the header links the session's trace in Phoenix.
 - **Session tree**: the header's "N sessions" lists the tree; tap a session to attach to it. Back goes to the parent.

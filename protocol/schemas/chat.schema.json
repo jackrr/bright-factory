@@ -15,7 +15,7 @@
       "description": "A session and the tree under it. In the inbox, session is a top-level session.",
       "type": "object",
       "additionalProperties": false,
-      "required": ["session", "tree", "attention", "last_seq", "read_seq", "unread", "archived"],
+      "required": ["session", "tree", "attention", "last_seq", "read_seq", "unread", "archived", "loop", "loop_key"],
       "properties": {
         "session": { "$ref": "session.schema.json" },
         "tree": {
@@ -39,6 +39,14 @@
         "archived": {
           "type": "boolean",
           "description": "I archived the conversation, so the inbox leaves it out."
+        },
+        "loop": {
+          "type": ["string", "null"],
+          "description": "The loop that started the conversation's top-level session; null when none did."
+        },
+        "loop_key": {
+          "type": ["string", "null"],
+          "description": "The dedup key of the event that started it, as in LoopRun; null when no loop did."
         }
       }
     },

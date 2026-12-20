@@ -118,8 +118,14 @@ export function questionOpen(live: Live, q: QuestionPart): boolean {
 
 /** The session and its descendants, depth-first, oldest first, with their depth below it. */
 export function tree(live: Live): { session: Session; depth: number }[] {
+  const root = live.sessions[live.sessionId];
+  return root ? nest(root, Object.values(live.sessions)) : [];
+}
+
+/** root and the sessions under it, depth first, oldest sibling first. */
+export function nest(root: Session, sessions: Session[]): { session: Session; depth: number }[] {
   const children = new Map<string, Session[]>();
-  for (const s of Object.values(live.sessions)) {
+  for (const s of sessions) {
     if (s.parent_id === null) continue;
     children.set(s.parent_id, [...(children.get(s.parent_id) ?? []), s]);
   }
@@ -129,8 +135,7 @@ export function tree(live: Live): { session: Session; depth: number }[] {
     const kids = (children.get(s.id) ?? []).sort((a, b) => a.created_at.localeCompare(b.created_at));
     for (const k of kids) walk(k, depth + 1);
   };
-  const root = live.sessions[live.sessionId];
-  if (root) walk(root, 0);
+  walk(root, 0);
   return out;
 }
 

@@ -2,6 +2,7 @@
   import type { Loop } from "@bright-factory/protocol";
   import { Unauthorized } from "./api.ts";
   import { useApi } from "./context.ts";
+  import MenuButton from "./MenuButton.svelte";
   import { ago } from "./ui.ts";
 
   const ctx = useApi();
@@ -20,7 +21,7 @@
 
 <div class="view">
   <header class="bar">
-    <a href="/" class="back" aria-label="Inbox">‹</a>
+    <MenuButton />
     <h1>Loops</h1>
   </header>
   <main class="scroll">

@@ -159,6 +159,18 @@ class Conversation(BaseModel):
         bool,
         Field(description='I archived the conversation, so the inbox leaves it out.'),
     ]
+    loop: Annotated[
+        str | None,
+        Field(
+            description="The loop that started the conversation's top-level session; null when none did."
+        ),
+    ]
+    loop_key: Annotated[
+        str | None,
+        Field(
+            description='The dedup key of the event that started it, as in LoopRun; null when no loop did.'
+        ),
+    ]
 
 
 class Inbox(BaseModel):
