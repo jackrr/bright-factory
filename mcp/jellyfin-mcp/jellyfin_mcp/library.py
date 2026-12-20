@@ -320,10 +320,13 @@ class MusicLibrary:
                 return self.client.get(f"/Items/{item_id}", userId=self.user_id)
             except JellyfinError as e:
                 # Jellyfin hides items in libraries the user can't open, e.g. the friend's;
-                # the API key alone can still read them.
+                # the item query can still find them with the API key alone.
                 if e.status != 404:
                     raise
-                return self.client.get(f"/Items/{item_id}")
+                page = self.client.get("/Items", ids=item_id, fields=ITEM_FIELDS, enableImages=False)
+                if not (items := page.get("Items")):
+                    raise
+                return items[0]
         except JellyfinError as e:
             raise JellyfinError(f"no Jellyfin item {item_id}: {e}", e.status) from e
 

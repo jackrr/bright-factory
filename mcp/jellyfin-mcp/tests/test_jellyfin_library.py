@@ -353,16 +353,22 @@ def test_item_falls_back_to_the_api_key_when_the_user_cant_see_it():
     def get(request):
         if "userId" in request.url.params:
             return httpx.Response(404, text="not found")
-        return album("a-2", "Ha Ha Sound", "/srv/music/sam/HHS")
+        return httpx.Response(400, text="Error processing request.")
 
-    library, fake = connect({("GET", "/Items/a-2"): get})
+    def query(request):
+        assert "userId" not in request.url.params
+        found = [album("a-2", "Ha Ha Sound", "/srv/music/sam/HHS")]
+        items = found if request.url.params["ids"] == "a-2" else []
+        assert "Path" in request.url.params["fields"].split(",")
+        return {"Items": items, "TotalRecordCount": len(items)}
+
+    library, _ = connect({("GET", "/Items/a-2"): get, ("GET", "/Items"): query})
 
     assert library.item("a-2")["Path"] == "/srv/music/sam/HHS"
-    assert [("userId" in r.url.params) for r in fake.sent("GET", "/Items/a-2")] == [True, False]
 
 
 def test_a_missing_item_is_still_reported():
-    library, _ = connect({})
+    library, _ = connect({("GET", "/Items"): lambda r: {"Items": [], "TotalRecordCount": 0}})
 
     with pytest.raises(JellyfinError, match="no Jellyfin item a-9: Jellyfin answered 404"):
         library.item("a-9")
