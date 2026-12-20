@@ -14,26 +14,30 @@ LIBRARIES = [
 
 
 class FakeLibrary(MusicLibrary):
-    def __init__(self, items: dict):
+    def __init__(self, items: dict, copies: dict | None = None):
         super().__init__(client=None, user_id="user-jack", libraries=LIBRARIES)
         self.items = items
+        self.copies = copies or {}
 
     def item(self, item_id: str) -> dict:
         return self.items[item_id]
+
+    def my_copy(self, album: dict, mine: dict | None = None) -> dict | None:
+        return self.copies.get(album["Id"])
 
 
 def album(id: str, path: str) -> dict:
     return {"Id": id, "Name": path.rsplit("/", 1)[-1], "Type": "MusicAlbum", "Path": path}
 
 
-def linker(items: dict, exit_code: int = 0, stdout: str = '{"changed": true}'):
+def linker(items: dict, exit_code: int = 0, stdout: str = '{"changed": true}', copies: dict | None = None):
     calls = []
 
     def run(command, request):
         calls.append((command, json.loads(request)))
         return subprocess.CompletedProcess(command, exit_code, stdout=stdout, stderr="")
 
-    return Linker(FakeLibrary(items), "ssh -i /run/keys/agent-linker media-host", run), calls
+    return Linker(FakeLibrary(items, copies), "ssh -i /run/keys/agent-linker media-host", run), calls
 
 
 def test_link_sends_the_library_and_album_folder_names():
@@ -80,6 +84,19 @@ def test_tracks_cannot_be_linked():
 
     with pytest.raises(JellyfinError, match="t-1 is a Audio, not an album"):
         link.album("link", "t-1")
+
+
+def test_an_album_i_already_have_is_not_linked_but_can_be_unlinked():
+    items = {"a-1": album("a-1", "/media/friend-music/Tridecoder")}
+    copies = {"a-1": album("m-1", "/media/music/Tridecoder")}
+    link, calls = linker(items, copies=copies)
+
+    with pytest.raises(JellyfinError, match=r"already in the user's library as Tridecoder \(m-1\)"):
+        link.album("link", "a-1")
+    assert not calls
+
+    link.album("unlink", "a-1")
+    assert [request["action"] for _, request in calls] == ["unlink"]
 
 
 def test_linking_needs_a_command():

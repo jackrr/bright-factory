@@ -21,7 +21,8 @@ mcp = MCPServer(
         "Only the user's own music (owner 'mine') can go in playlists or be tagged; the "
         "friend's albums must be linked into it first, with link_album, which also "
         "starts a scan; the linked copy is then a new album of the user's, with its own "
-        "id. unlink_album undoes a link. After files are added to a library some other "
+        "id. To recommend the friend's albums, search with not_in_my_library so you "
+        "don't suggest ones the user already has. unlink_album undoes a link. After files are added to a library some other "
         "way, scan_library makes Jellyfin pick them up. "
         "If a call fails, tell the user; never list music you didn't get from these tools."
     ),
@@ -54,15 +55,19 @@ def search_albums(
     sort: AlbumSort = "name",
     limit: int = 25,
     offset: int = 0,
+    not_in_my_library: bool = False,
 ) -> dict:
     """Search albums. Every filter is optional and they combine: text in the album's
     name, artist by exact name, owner ('mine' or 'theirs'), favorites_only, and tags or
-    genres (an album with any of them). sort is name, date_added (newest first), year
+    genres (an album with any of them). not_in_my_library keeps only the friend's
+    albums the user doesn't already have, linked or otherwise: use it to recommend
+    albums to link. sort is name, date_added (newest first), year
     (newest first) or random. offset skips that many matches, to page through them;
     random ignores it and draws evenly from all matches. Returns how many matched and
     up to limit albums, each with
-    its owner, MusicBrainz IDs, whether it's a favorite, play_count (its tracks' plays
-    summed), last_played, tags and genres."""
+    its owner, in_my_library (for the friend's: whether the user has the same album,
+    by MusicBrainz release group or artist and name), MusicBrainz IDs, whether it's a
+    favorite, play_count (its tracks' plays summed), last_played, tags and genres."""
     return _get_library().search_albums(
         text=text,
         artist=artist,
@@ -73,6 +78,7 @@ def search_albums(
         sort=sort,
         limit=limit,
         offset=offset,
+        not_in_my_library=not_in_my_library,
     )
 
 
@@ -186,9 +192,9 @@ def _link(action: Action, album_id: str) -> dict:
 def link_album(album_id: str) -> dict:
     """Link one of the friend's albums (owner 'theirs', an id from search_albums) into
     the user's library, then start a library scan so it shows up as the user's own,
-    under a new id. Linking an album that is already linked changes nothing. Fails on a
-    conflict, e.g. the user already has a real folder of the same name. Returns the
-    linker's result."""
+    under a new id. Fails if the user already has the album (in_my_library), linked or
+    otherwise, naming their copy; or on a conflict, e.g. the user already has a real
+    folder of the same name. Returns the linker's result."""
     return _link("link", album_id)
 
 

@@ -4,7 +4,7 @@ MCP server that gives agents my Jellyfin music library, and my friend's library 
 
 ## Tools
 
-- `search_albums`: albums filtered by any mix of text in the name, artist, owner, favorites, tags and genres; sorted by name, date added, year or at random. Each album has its owner, MusicBrainz IDs, whether it's a favorite, `play_count` (its tracks' plays summed, since Jellyfin counts plays per track), `last_played`, tags and genres. `offset` pages through the matches. `random` draws evenly from every match across the libraries searched, so a small library isn't over-sampled.
+- `search_albums`: albums filtered by any mix of text in the name, artist, owner, favorites, tags and genres; sorted by name, date added, year or at random. `not_in_my_library` keeps only my friend's albums I don't already have (see below). Each album has its owner, `in_my_library`, MusicBrainz IDs, whether it's a favorite, `play_count` (its tracks' plays summed, since Jellyfin counts plays per track), `last_played`, tags and genres. `offset` pages through the matches. `random` draws evenly from every match across the libraries searched, so a small library isn't over-sampled.
 - `search_tracks`: the same for tracks, plus `album_id`, and sorts by play count and last played.
 - `get_album`: an album with its tracks in order.
 - `list_playlists`, `get_playlist`: my playlists, and one with its tracks.
@@ -19,6 +19,8 @@ MCP server that gives agents my Jellyfin music library, and my friend's library 
 Each album and track has an `owner`: `mine` if it's in one of `JELLYFIN_MY_LIBRARIES`, `theirs` if in one of `JELLYFIN_FRIEND_LIBRARIES`. Search results take it from the library they were found in; single items (`get_album`, playlist tracks, tagging) from which library folder the file is under. The searches and `list_tags` take `owner` to look in one side only, and only ever look in the configured libraries. Favorites, play counts and playlists are those of `JELLYFIN_USER`.
 
 Playlists and tags are for my music only. To use one of my friend's albums, `link_album` it first: the linked folder is a symlink in my library, which Jellyfin scans as a separate album of mine with its own ID, so tagging it doesn't touch my friend's copy.
+
+One of my friend's albums is `in_my_library` when one of my albums has the same MusicBrainz release group, or the same name and an artist in common, ignoring case. That covers albums I've linked and ones I have my own copy of. `link_album` refuses those and names my copy. Filtering with `not_in_my_library` happens in the server, not in Jellyfin, so that search fetches every match before paging.
 
 ## Linking
 

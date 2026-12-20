@@ -131,6 +131,8 @@ def test_search_albums_merges_both_libraries_and_marks_whose_each_is():
                 "TotalRecordCount": 2,
             }
         assert params["includeItemTypes"] == "MusicAlbum"
+        if "searchTerm" not in params:
+            return {"Items": [], "TotalRecordCount": 0}
         assert params["tags"] == "dreamy|late night"
         assert params["searchTerm"] == "b"
         assert params["sortBy"] == "SortName"
@@ -154,6 +156,68 @@ def test_search_albums_merges_both_libraries_and_marks_whose_each_is():
     assert second["musicbrainz"] == {"release_group": "rg-1", "album": "rel-1"}
     assert second["artists"] == ["Broadcast"]
     assert all(r.url.params["userId"] == "user-jack" for r in fake.sent("GET", "/Items"))
+
+
+MY_ALBUMS = [
+    album("m-1", "Tender Buttons", "/srv/music/jack/Tender Buttons", ProviderIds={"MusicBrainzReleaseGroup": "rg-tb"}),
+    # A linked copy whose metadata has no MusicBrainz IDs.
+    album("m-2", "Ha Ha Sound", "/srv/music/jack/Ha Ha Sound", ProviderIds={}),
+]
+FRIENDS_ALBUMS = [
+    album("f-1", "Tender Buttons (Deluxe)", "/srv/music/sam/TB", ProviderIds={"MusicBrainzReleaseGroup": "rg-tb"}, SortName="a"),
+    album("f-2", "ha ha sound ", "/srv/music/sam/HHS", ProviderIds={"MusicBrainzReleaseGroup": "rg-hhs"}, SortName="b"),
+    album("f-3", "The Noise Made by People", "/srv/music/sam/NMBP", ProviderIds={}, SortName="c"),
+    album("f-4", "Work and Non Work", "/srv/music/sam/WNW", ProviderIds={}, SortName="d"),
+]
+
+
+def two_libraries(request):
+    params = request.url.params
+    if params.get("includeItemTypes") == "Audio":
+        return {"Items": []}
+    found = {"lib-mine": MY_ALBUMS, "lib-theirs": FRIENDS_ALBUMS}[params["parentId"]]
+    return {"Items": found, "TotalRecordCount": len(found)}
+
+
+def test_the_friends_albums_say_whether_i_have_them():
+    library, _ = connect({("GET", "/Items"): two_libraries})
+
+    result = library.search_albums(owner="theirs")
+
+    assert [(a["id"], a["in_my_library"]) for a in result["albums"]] == [
+        ("f-1", True),
+        ("f-2", True),
+        ("f-3", False),
+        ("f-4", False),
+    ]
+
+
+def test_my_own_albums_are_in_my_library():
+    library, fake = connect({("GET", "/Items"): two_libraries})
+
+    result = library.search_albums(owner="mine")
+
+    assert all(a["in_my_library"] for a in result["albums"])
+    assert {r.url.params["parentId"] for r in fake.sent("GET", "/Items") if "parentId" in r.url.params} == {"lib-mine"}
+
+
+def test_not_in_my_library_leaves_out_what_i_have_and_pages_what_is_left():
+    library, fake = connect({("GET", "/Items"): two_libraries})
+
+    result = library.search_albums(not_in_my_library=True, limit=1, offset=1)
+
+    assert result["matching"] == 2
+    assert [(a["id"], a["in_my_library"]) for a in result["albums"]] == [("f-4", False)]
+    [search] = [r for r in fake.sent("GET", "/Items") if r.url.params.get("parentId") == "lib-theirs"]
+    assert "limit" not in search.url.params
+
+
+def test_get_album_of_the_friends_says_whether_i_have_it():
+    library, _ = connect(
+        {("GET", "/Items/f-2"): lambda r: FRIENDS_ALBUMS[1], ("GET", "/Items"): two_libraries}
+    )
+
+    assert library.get_album("f-2")["in_my_library"] is True
 
 
 def test_search_with_an_owner_asks_only_that_owners_libraries():
