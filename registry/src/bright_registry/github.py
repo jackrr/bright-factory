@@ -3,12 +3,13 @@ import hashlib
 import hmac
 import logging
 import time
-from collections.abc import Mapping
+from collections.abc import Awaitable, Callable, Mapping
 from datetime import datetime, timedelta
 from typing import Any
 
 import httpx
 import jwt
+from bright_protocol import Session
 from fastapi import Request, Response
 
 from bright_registry.loops import Emit, SourceEvent
@@ -118,12 +119,19 @@ class GitHub:
         return hmac.compare_digest(f"sha256={expected}", signature)
 
     async def session_env(self, event: SourceEvent) -> Mapping[str, str]:
-        """GH_TOKEN for the App, limited to the event's repository, for an hour."""
-        repo = event.fields["repo"].split("/", 1)[1]
+        return await self.repo_env(event.fields["repo"], event.fields["installation"])
+
+    async def repo_env(self, repo: str, installation: str | None = None) -> Mapping[str, str]:
+        """GH_TOKEN for the App, limited to repo ("owner/name"), for an hour."""
+        jwt_auth = _auth(self._jwt())
+        if installation is None:
+            r = await self.http.get(f"/repos/{repo}/installation", headers=jwt_auth)
+            r.raise_for_status()
+            installation = str(r.json()["id"])
         r = await self.http.post(
-            f"/app/installations/{event.fields['installation']}/access_tokens",
-            headers=_auth(self._jwt()),
-            json={"repositories": [repo]},
+            f"/app/installations/{installation}/access_tokens",
+            headers=jwt_auth,
+            json={"repositories": [repo.split("/", 1)[1]]},
         )
         r.raise_for_status()
         return {"GH_TOKEN": r.json()["token"]}
@@ -238,3 +246,20 @@ async def webhook(request: Request) -> Response:
     for event in github.events(name, await request.json()):
         github._emit(event)
     return Response(status_code=204)
+
+
+SessionEnv = Callable[[Session], Awaitable[Mapping[str, str]]]
+
+
+def with_repo_tokens(env: SessionEnv, github: GitHub, repos: Mapping[str, str]) -> SessionEnv:
+    """env, plus GH_TOKEN for the repository its harness names in repos, unless env
+    already has one, e.g. a loop's for its event."""
+
+    async def session_env(session: Session) -> Mapping[str, str]:
+        base = await env(session)
+        repo = repos.get(session.harness)
+        if repo is None or "GH_TOKEN" in base:
+            return base
+        return {**base, **await github.repo_env(repo)}
+
+    return session_env

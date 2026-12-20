@@ -84,6 +84,28 @@ sandbox = { image = "i" }
     assert cfg.harnesses["other"].instructions == "Recall first."
 
 
+def test_github_repo_per_harness_entry(tmp_path):
+    cfg = load(
+        tmp_path,
+        """
+[github]
+app_id = 1
+
+[harness.dev]
+command = "claude-agent-acp"
+models = ["opus"]
+github_repo = "o/r"
+sandbox = { image = "i" }
+""",
+    )
+    assert cfg.github_repos == {"dev-opus": "o/r"}
+
+
+def test_github_repo_needs_the_app(tmp_path):
+    with pytest.raises(ValueError, match="no \\[github\\]"):
+        load(tmp_path, '[harness.dev]\ncommand = "c"\ngithub_repo = "o/r"\nsandbox = { image = "i" }\n')
+
+
 def test_tracing(tmp_path):
     cfg = load(tmp_path, '[tracing]\nendpoint = "http://phoenix/v1/traces"\n')
     assert cfg.tracing == config.TracingConfig(endpoint="http://phoenix/v1/traces")
