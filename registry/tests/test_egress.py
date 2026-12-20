@@ -1,12 +1,11 @@
 import asyncio
 import ssl
-import sys
 import tempfile
 from pathlib import Path
 
 import pytest
 
-from bright_registry.egress import CA, Egress, Policy, StdioServer, Upstream
+from bright_registry.egress import CA, Egress, Policy, Upstream
 
 pytestmark = pytest.mark.anyio
 
@@ -147,19 +146,22 @@ async def test_sets_credentials_on_intercepted_https(sock_dir, ca):
     assert b"placeholder" not in reply
 
 
-async def test_joins_a_tunnel_to_a_stdio_server(sock_dir, ca):
-    script = "import sys; sys.stdout.write(sys.stdin.read().upper())"
-    policy = Policy(stdio={"shout": StdioServer(sys.executable, ["-c", script])})
-    egress = await proxy(sock_dir, policy, ca)
+async def test_reaches_an_upstream_on_its_socket_with_the_agents_traceparent(sock_dir, ca):
+    server = await asyncio.start_unix_server(echo_http, str(sock_dir / "mcp.sock"))
+    movies = Upstream("http://localhost/mcp", {}, ["/mcp"], socket=str(sock_dir / "mcp.sock"), traced=True)
+    egress = await proxy(sock_dir, Policy(upstreams={"mcp-movies": movies}), ca)
+    request = b"POST /mcp-movies HTTP/1.1\r\ntraceparent: forged\r\nContent-Length: 2\r\n\r\n{}"
 
-    reader, writer = await asyncio.open_unix_connection(str(sock_dir / "egress.sock"))
-    writer.write(b"CONNECT shout.stdio.bright:1 HTTP/1.1\r\n\r\nhello")
-    writer.write_eof()
-    reply = await reader.read()
-    writer.close()
+    untraced = await exchange(sock_dir, request)
+    egress.traceparent = "00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01"
+    traced = await exchange(sock_dir, request)
     await egress.close()
+    server.close()
 
-    assert reply == b"HTTP/1.1 200 Connection established\r\n\r\nHELLO"
+    assert untraced.startswith(b"HTTP/1.1 200") and b"POST /mcp HTTP/1.1" in untraced
+    assert b"Host: localhost" in untraced and untraced.endswith(b"{}")
+    assert b"traceparent: 00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01" in traced
+    assert b"forged" not in traced
 
 
 def test_ca_persists_and_bundles_the_public_roots(tmp_path):

@@ -24,6 +24,7 @@ One repo for the Bright Factory orchestrator, its protocol, agents, tools and cl
 - **Registry and chat API are one service**, as separate modules.
 - **Notifications are server-side.** The registry's notifier sends to ntfy when a conversation becomes `needs-me` or finishes. Clients only receive.
 - **Graphiti stays outside**, as its own self-hosted service.
+- **MCP servers run as services of their own**, each with only its own credentials, on a unix socket only the registry can open. Agents reach them through their proxy. See [MCP servers](#mcp-servers).
 - **Agents run sandboxed.** Each session gets its own podman container with no network and no secrets. Its only way out is an egress proxy in the registry that allowlists hosts and adds credentials, the model gateway's included. See [`sandboxes/README.md`](sandboxes/README.md).
 - **Languages:** Python for the registry and assistant, TypeScript for the web client, elisp for Emacs. The Nix flake builds everything.
 
@@ -58,15 +59,15 @@ nix build .#web
 nix flake check
 ```
 
-The flake exports `packages.x86_64-linux.registry`, `packages.x86_64-linux.movies` (the movies MCP server), `packages.x86_64-linux.linear-triage` (the todo MCP server), `packages.x86_64-linux.jellyfin-mcp` (the music library MCP server), `packages.x86_64-linux.web` (the browser client) and `nixosModules.default`, which defines `services.bright-registry` (`enable`, `host`, `port`; `webPackage`, the browser client served at `/`, default `packages.web`; default `127.0.0.1:8100`; `settings` for the registry's TOML config, e.g. the ACP harness commands and the ntfy topic, see `registry/src/bright_registry/config.py`; `ntfyTokenFile` for the topic's access token; `githubAppKeyFile` and `githubWebhookSecretFile` for the loops' GitHub App; `agentLinkerKeyFile` for a key file jellyfin-mcp's link command uses; `agentPackages`, put on the service's PATH for the harness commands and MCP servers, e.g. `pkgs.claude-agent-acp` and `packages.movies`; `environmentFile` for the agents' secrets, e.g. `CLAUDE_CODE_OAUTH_TOKEN`; a variable an `[mcp.<name>]` server takes with `pass_env`, e.g. `TMDB_API_KEY`, is kept from the agents unless their `[harness.<name>]` lists it in its own `pass_env`; `readWritePaths` for directories agents may write besides the state directory, which is also their `HOME` and default `cwd`; `sandbox.enable` and `sandbox.images` to run each session of a harness with `sandbox` settings in a podman container of its own, see [`sandboxes/README.md`](sandboxes/README.md)). `firewallInterfaces` opens the port on the given interfaces; with `host = "0.0.0.0"` and `firewallInterfaces = [ "tailscale0" ]` the chat API is reachable over the tailnet. The module also installs a `bright-registry` admin command that runs the CLI as the service user, e.g. `sudo bright-registry add-device phone`. A host that imports the module deploys a new version by bumping this flake input.
+The flake exports `packages.x86_64-linux.registry`, `packages.x86_64-linux.movies` (the movies MCP server), `packages.x86_64-linux.linear-triage` (the todo MCP server), `packages.x86_64-linux.jellyfin-mcp` (the music library MCP server), `packages.x86_64-linux.web` (the browser client) and `nixosModules.default`, which defines `services.bright-registry` (`enable`, `host`, `port`; `webPackage`, the browser client served at `/`, default `packages.web`; default `127.0.0.1:8100`; `settings` for the registry's TOML config, e.g. the ACP harness commands and the ntfy topic, see `registry/src/bright_registry/config.py`; `ntfyTokenFile` for the topic's access token; `githubAppKeyFile` and `githubWebhookSecretFile` for the loops' GitHub App; `mcp.<name>` for MCP servers, see [MCP servers](#mcp-servers); `agentPackages`, put on the service's PATH for the harness commands, e.g. `pkgs.claude-agent-acp`; `environmentFile` for the registry's secrets, e.g. `CLAUDE_CODE_OAUTH_TOKEN`, which the sandboxes' proxy can add to agents' requests; `readWritePaths` for directories agents may write besides the state directory, which is also their `HOME` and default `cwd`; `sandbox.enable` and `sandbox.images` to run each session of a harness with `sandbox` settings in a podman container of its own, see [`sandboxes/README.md`](sandboxes/README.md)). `firewallInterfaces` opens the port on the given interfaces; with `host = "0.0.0.0"` and `firewallInterfaces = [ "tailscale0" ]` the chat API is reachable over the tailnet. The module also installs a `bright-registry` admin command that runs the CLI as the service user, e.g. `sudo bright-registry add-device phone`. A host that imports the module deploys a new version by bumping this flake input.
 
 ## Tracing
 
-With `[tracing]` in the registry config (`endpoint`, an OTLP/HTTP traces URL such as Phoenix's; `project`, the Phoenix project, default `bright-factory`; `ui_url`, the Phoenix UI's base URL, which clients link each session's trace to), the registry sends OTel spans using the GenAI semantic conventions. Each session is one trace, whose id is the session's `trace_id`; its root is a `create_agent` span. Under it are `session woken` spans, one `invoke_agent` span per turn (with the prompt and the agent's reply), an `execute_tool` span for each tool call the agent reports, the MCP SDK's `tools/call` spans for the sessions MCP server and stdio MCP servers (the movies server records each call's arguments and result, and files each call under the agent's tool call that made it: the registry keeps the innermost open span's traceparent in the file named by `BRIGHT_TRACEPARENT_FILE`), and `question sent` / `question answered` spans. A child session's root and its `session woken` spans link back to the span in the parent's trace that spawned or messaged it.
+With `[tracing]` in the registry config (`endpoint`, an OTLP/HTTP traces URL such as Phoenix's; `project`, the Phoenix project, default `bright-factory`; `ui_url`, the Phoenix UI's base URL, which clients link each session's trace to), the registry sends OTel spans using the GenAI semantic conventions. Each session is one trace, whose id is the session's `trace_id`; its root is a `create_agent` span. Under it are `session woken` spans, one `invoke_agent` span per turn (with the prompt and the agent's reply), an `execute_tool` span for each tool call the agent reports, the MCP SDK's `tools/call` spans for the sessions MCP server and the `[mcp.<name>]` servers (the in-repo servers record each call's arguments and result, and file each call under the agent's tool call that made it: the sandbox's proxy sets every MCP request's `traceparent` header to the innermost open span), and `question sent` / `question answered` spans. A child session's root and its `session woken` spans link back to the span in the parent's trace that spawned or messaged it.
 
 Agent processes get the session root as `TRACEPARENT`, and as a `traceparent` header in `ANTHROPIC_CUSTOM_HEADERS` for Claude Code, so the model gateway can file its spans in the session's trace. For opencode, set the header in its provider config: `"options": { "headers": { "traceparent": "{env:TRACEPARENT}" } }`.
 
-Stdio MCP servers (`[mcp.<name>]`) also get the session root as `TRACEPARENT`, and, with `[tracing]`, the standard `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT`, `OTEL_SERVICE_NAME` and `OTEL_RESOURCE_ATTRIBUTES`. The movies, linear-triage and jellyfin-mcp servers export the MCP SDK's `tools/call` spans under it, so each of its tool calls shows up in the session's trace beside the registry's `execute_tool` span for the same call.
+With `[tracing]` in `settings`, the module gives each `services.bright-registry.mcp.<name>` server the standard `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT`, `OTEL_SERVICE_NAME` and `OTEL_RESOURCE_ATTRIBUTES`. The movies, linear-triage and jellyfin-mcp servers export the MCP SDK's `tools/call` spans under each request's `traceparent`, so each of their tool calls shows up in the session's trace under the registry's `execute_tool` span for the same call.
 
 The chat API (the registry's client protocol) is documented in [`protocol/README.md`](protocol/README.md).
 
@@ -88,27 +89,41 @@ harness.opencode.env.OPENCODE_CONFIG_CONTENT = builtins.toJSON {
 };
 ```
 
-### Movies MCP server
+### MCP servers
 
-To give agents the movies tools, add `packages.movies` to `agentPackages`, put `TMDB_API_KEY=...` in `environmentFile`, and set:
+`services.bright-registry.mcp.<name>` runs an MCP server as a service of its own, `bright-mcp-<name>.service`, with nothing of the registry's: a dynamic user, its own credentials and environment, and `/var/lib/bright-mcp-<name>` as its state directory and `HOME`. systemd starts it on the first request to its socket, `/run/bright-mcp/<name>.sock`, which only the registry (in the `bright-mcp` group) can open. The module also sets `settings.mcp.<name>` to reach it there, and agents reach it through their sandbox's proxy as `mcp-<name>`. Options: `package`; `command`, default `<name>`; `environment`; `credentials`, secret files by credential name, which the in-repo servers read like the variable of the same name; `path`, packages on its PATH; `serviceConfig`, extra unit settings. A server can serve many sessions at once, statelessly; its tool calls run in parallel.
+
+### Movies
 
 ```nix
-services.bright-registry.settings.mcp.movies = {
-  command = "movies";
-  pass_env = [ "TMDB_API_KEY" ];
+services.bright-registry.mcp.movies = {
+  package = bright-factory.packages.x86_64-linux.movies;
+  credentials.TMDB_API_KEY = "/run/secrets/tmdb-api-key";
 };
 ```
 
-The library lives at `/var/lib/bright-registry/.movies/movies.db` (the agents' `HOME` is the state directory).
+The library lives at `/var/lib/bright-mcp-movies/.movies/movies.db`. To move the one the registry kept when the server ran under it, copy it over on the first start:
+
+```nix
+services.bright-registry.mcp.movies.serviceConfig.ExecStartPre = "+" + pkgs.writeShellScript "movies-db" ''
+  old=/var/lib/bright-registry/.movies/movies.db new=/var/lib/bright-mcp-movies/.movies/movies.db
+  if [ -e "$old" ] && [ ! -e "$new" ]; then
+    owner=$(stat -L -c %u:%g /var/lib/bright-mcp-movies)
+    install -D -m 0600 -o "''${owner%:*}" -g "''${owner#*:}" "$old" "$new"
+    chown "$owner" "$(dirname "$new")"
+  fi
+'';
+```
 
 ### Todos (linear-triage)
 
-To give agents todo capture and triage in Linear, add `packages.linear-triage` to `agentPackages`, put the Linear OAuth app's `LINEAR_CLIENT_ID=...` and `LINEAR_CLIENT_SECRET=...` in `environmentFile`, and set:
-
 ```nix
-services.bright-registry.settings.mcp.linear-triage = {
-  command = "linear-triage";
-  pass_env = [ "LINEAR_CLIENT_ID" "LINEAR_CLIENT_SECRET" ];
+services.bright-registry.mcp.linear-triage = {
+  package = bright-factory.packages.x86_64-linux.linear-triage;
+  credentials = {
+    LINEAR_CLIENT_ID = "/run/secrets/linear-client-id";
+    LINEAR_CLIENT_SECRET = "/run/secrets/linear-client-secret";
+  };
 };
 ```
 
@@ -116,13 +131,11 @@ The team's T-shirt estimates must be on; see [`mcp/linear-triage/README.md`](mcp
 
 ### Music (Jellyfin)
 
-To give agents the music library, add `packages.jellyfin-mcp` to `agentPackages`, put a Jellyfin API key in `environmentFile` as `JELLYFIN_API_KEY=...`, and set:
-
 ```nix
-services.bright-registry.settings.mcp.jellyfin-mcp = {
-  command = "jellyfin-mcp";
-  pass_env = [ "JELLYFIN_API_KEY" ];
-  env = {
+services.bright-registry.mcp.jellyfin-mcp = {
+  package = bright-factory.packages.x86_64-linux.jellyfin-mcp;
+  credentials.JELLYFIN_API_KEY = "/run/secrets/jellyfin-api-key";
+  environment = {
     JELLYFIN_URL = "http://jellyfin.example:8096";
     JELLYFIN_USER = "me";
     JELLYFIN_MY_LIBRARIES = "Music";
@@ -137,7 +150,7 @@ Keep Jellyfin's "Save metadata into media folders" (NFO) off for my music librar
 
 #### Linking albums
 
-`link_album` links the friend's albums into my library with a link command on the media host; see [`mcp/jellyfin-mcp/README.md`](mcp/jellyfin-mcp/README.md#linking). Without `JELLYFIN_LINK_COMMAND` linking is off and the other tools work as before. If the command needs a key file, e.g. an ssh key, give it as `agentLinkerKeyFile`: the service runs as a dynamic user, so the key reaches it as the systemd credential `/run/credentials/bright-registry.service/agent-linker`. Put the command's program (e.g. `pkgs.openssh`) in `agentPackages`.
+`link_album` links the friend's albums into my library with a link command on the media host; see [`mcp/jellyfin-mcp/README.md`](mcp/jellyfin-mcp/README.md#linking). Without `JELLYFIN_LINK_COMMAND` linking is off and the other tools work as before. If the command needs a key file, e.g. an ssh key, pass it as a credential, e.g. `credentials.agent-linker`: the server runs as a dynamic user, so the key reaches it at `/run/credentials/bright-mcp-jellyfin-mcp.service/agent-linker`. Put the command's program (e.g. `pkgs.openssh`) in the server's `path`.
 
 ### Loops
 
@@ -162,11 +175,11 @@ Webhooks need `/github/webhook` reachable from GitHub; without that (or without 
 
 [`agents/code-review.toml`](agents/code-review.toml) is the code review loop: it reviews a pull request when it opens or leaves draft, and again on a `/review` comment, for the repository's owner, members and collaborators only. A `/review` that comes while a review of the same pull request is running is dropped, so a pull request opened and `/review`ed before the registry hears of either gets one review. It first reacts 👀 to the `/review` comment, or to the pull request when it opens. The bot then posts one review: inline comments on high-confidence, high-risk issues only, an approval when it finds none and can stand behind the change, or nothing. Seed it with `services.bright-registry.settings.loop.code-review = builtins.fromTOML (builtins.readFile "${bright-factory}/agents/code-review.toml");`; the config key names the loop.
 
-Review sessions run unattended, so their harness must not ask for tool approvals: a review that asks stops at `needs-me` until I decide. The agent runs `gh` and `git` in a shell and clones into a fresh directory under `/tmp` (its sandbox's, or the service's private `/tmp` when unsandboxed), outside the harness's `cwd`. So the harness must allow shell commands and file access outside its `cwd` without asking. opencode's default policy allows both (its `shell` and `external_directory` [permissions](https://opencode.ai/docs/permissions/)), so leave them free of `ask` rules. For claude-code, run it in a permission mode that doesn't prompt. To keep your own conversations asking, give reviews a harness of their own (`harness = "<name>"` on the loop) configured this way.
+Review sessions run unattended, so their harness must not ask for tool approvals: a review that asks stops at `needs-me` until I decide. The agent runs `gh` and `git` in a shell and clones into a fresh directory under `/tmp` (its sandbox's), outside the harness's `cwd`. So the harness must allow shell commands and file access outside its `cwd` without asking. opencode's default policy allows both (its `shell` and `external_directory` [permissions](https://opencode.ai/docs/permissions/)), so leave them free of `ask` rules. For claude-code, run it in a permission mode that doesn't prompt. To keep your own conversations asking, give reviews a harness of their own (`harness = "<name>"` on the loop) configured this way.
 
 ### Memory (Graphiti)
 
-Graphiti runs outside this repo as its own HTTP MCP server. An `[mcp.<name>]` with `url` (and optional `headers`) instead of `command` gives agents an HTTP MCP server. Agents decide what to remember, following [`agents/memory.md`](agents/memory.md); the registry's top-level `instructions` opens every new agent session with it:
+Graphiti runs outside this repo as its own HTTP MCP server. An `[mcp.<name>]` in `settings` with a `url` (and optional `headers`) gives agents an HTTP MCP server reached over TCP. Agents decide what to remember, following [`agents/memory.md`](agents/memory.md); the registry's top-level `instructions` opens every new agent session with it:
 
 ```nix
 services.bright-registry.settings = {

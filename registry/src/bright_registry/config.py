@@ -3,12 +3,10 @@ import tomllib
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from acp.schema import EnvVariable, HttpHeader, HttpMcpServer, McpServerStdio
-
 from bright_registry.acp import AcpHarness
 from bright_registry.egress import CA, Upstream
 from bright_registry.loops import Loop
-from bright_registry.sandbox import Credential, Podman, Sandbox, SandboxSpec
+from bright_registry.sandbox import Credential, McpServer, Podman, Sandbox, SandboxSpec
 
 
 @dataclass
@@ -60,15 +58,12 @@ def load(env: dict[str, str] = os.environ) -> Config:
     [harness.claude-code]
     command = "claude-agent-acp"
     args = []
-    cwd = "/srv/work"
-    env = { }
-    pass_env = []  # agents get the registry's environment, less what [mcp.*] pass_env
-                   # names; list a variable here to give it to this harness's agents too
+    env = { }  # the agent's whole environment, with the sandbox's proxy settings
     models = ["sonnet", "opus"]  # optional
     model_env = "ANTHROPIC_MODEL"  # the variable that names each entry's model; this is the default
 
-    [harness.claude-code.sandbox]  # run each session's agent in a podman container of
-                                   # its own; see sandboxes/README.md
+    [harness.claude-code.sandbox]  # required: each session's agent runs in a podman
+                                   # container of its own; see sandboxes/README.md
     image = "localhost/bright-agent:latest"
     cwd = "/home/agent"  # the agent's cwd in the sandbox; this is the default
     user = "agent"       # this is the default
@@ -89,7 +84,7 @@ def load(env: dict[str, str] = os.environ) -> Config:
     [harness.claude-code.sandbox.credentials."github.com"]
     basic = { username = "x-access-token", password = "{GH_TOKEN}" }
 
-    [sandbox]  # how sandboxes run, for every harness with one
+    [sandbox]  # how sandboxes run
     podman = "podman"
     url = "unix:///run/bright-sandbox/podman.sock"  # a podman service; default: local
     dir = "/run/bright-registry/sandbox"  # default: $RUNTIME_DIRECTORY/sandbox
@@ -119,15 +114,13 @@ def load(env: dict[str, str] = os.environ) -> Config:
 
     instructions = "..."  # given to every harness's agents at the start of each agent session
 
-    [mcp.movies]  # stdio MCP servers given to every harness's agents; with [tracing],
-                  # they get OTEL_* exporter variables and the session's TRACEPARENT
-    command = "movies"
-    args = []
-    env = { }
-    pass_env = ["TMDB_API_KEY"]  # copied from the registry's environment, and kept
-                                 # from the agents' own
+    [mcp.movies]  # HTTP MCP servers given to every harness's agents, through their
+                  # proxy, which sets each request's traceparent to the agent's tool call
+    url = "http://localhost/mcp"
+    socket = "/run/bright-mcp/movies.sock"  # optional: reached on it, and the URL gives
+                                            # only the path
 
-    [mcp.graphiti]  # an HTTP MCP server, given to every harness's agents too
+    [mcp.graphiti]
     url = "http://127.0.0.1:8000/mcp"
     headers = { }
     """
@@ -135,16 +128,16 @@ def load(env: dict[str, str] = os.environ) -> Config:
     raw = tomllib.loads(Path(path).read_text()) if path else {}
     state_dir = Path(env.get("STATE_DIRECTORY", "."))
     mcp_url = raw.get("sessions_mcp_url")
-    tracing = TracingConfig(**raw["tracing"]) if "tracing" in raw else None
     mcp_servers = [
-        _mcp_server(name, m, env, tracing) for name, m in raw.get("mcp", {}).items()
+        McpServer(name, m["url"], m.get("headers", {}), m.get("socket"))
+        for name, m in raw.get("mcp", {}).items()
     ]
-    mcp_secrets = {k for m in raw.get("mcp", {}).values() for k in m.get("pass_env", [])}
     harnesses: dict[str, AcpHarness] = {}
     podman = None
     for name, h in raw.get("harness", {}).items():
-        if "sandbox" in h and podman is None:
-            podman = _podman(raw.get("sandbox", {}), env, state_dir)
+        if "sandbox" not in h:
+            raise ValueError(f"harness {name!r} has no sandbox; every agent runs sandboxed")
+        podman = podman or _podman(raw.get("sandbox", {}), env, state_dir)
         for model in h.get("models") or [None]:
             entry = f"{name}-{model}" if model else name
             if entry in harnesses:
@@ -152,14 +145,12 @@ def load(env: dict[str, str] = os.environ) -> Config:
             model_env = {h.get("model_env", "ANTHROPIC_MODEL"): model} if model else {}
             harnesses[entry] = AcpHarness(
                 command=h["command"],
+                sandbox=Sandbox(_spec(h["sandbox"]), podman),
                 args=h.get("args", []),
-                cwd=h.get("cwd", os.getcwd()),
                 env={**h.get("env", {}), **model_env},
                 sessions_mcp_url=h.get("sessions_mcp_url", mcp_url),
                 mcp_servers=mcp_servers,
                 instructions=raw.get("instructions"),
-                withheld_env=mcp_secrets - set(h.get("pass_env", [])),
-                sandbox=Sandbox(_spec(h["sandbox"]), podman) if "sandbox" in h else None,
             )
     default = raw.get("default_harness", next(iter(harnesses), None))
     if default is not None and default not in harnesses:
@@ -171,34 +162,9 @@ def load(env: dict[str, str] = os.environ) -> Config:
         ntfy=_ntfy(raw["ntfy"], env) if "ntfy" in raw else None,
         github=_github(raw["github"], env) if "github" in raw else None,
         loops=[Loop(**{**loop, "name": name}) for name, loop in raw.get("loop", {}).items()],
-        tracing=tracing,
+        tracing=TracingConfig(**raw["tracing"]) if "tracing" in raw else None,
         web_url=raw.get("web_url"),
         web_root=Path(raw["web_root"]) if "web_root" in raw else None,
-    )
-
-
-def _mcp_server(
-    name: str, raw: dict, env: dict[str, str], tracing: TracingConfig | None
-) -> HttpMcpServer | McpServerStdio:
-    if "url" in raw:
-        return HttpMcpServer(
-            type="http",
-            name=name,
-            url=raw["url"],
-            headers=[HttpHeader(name=k, value=v) for k, v in raw.get("headers", {}).items()],
-        )
-    variables = {**raw.get("env", {}), **{k: env[k] for k in raw.get("pass_env", []) if k in env}}
-    if tracing:
-        variables |= {
-            "OTEL_EXPORTER_OTLP_TRACES_ENDPOINT": tracing.endpoint,
-            "OTEL_SERVICE_NAME": name,
-            "OTEL_RESOURCE_ATTRIBUTES": f"openinference.project.name={tracing.project}",
-        }
-    return McpServerStdio(
-        name=name,
-        command=raw["command"],
-        args=raw.get("args", []),
-        env=[EnvVariable(name=k, value=v) for k, v in variables.items()],
     )
 
 

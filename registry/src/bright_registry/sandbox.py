@@ -18,19 +18,9 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from acp.schema import HttpMcpServer, McpServerStdio
+from acp.schema import HttpMcpServer
 
-from bright_registry.egress import (
-    CA,
-    LISTEN,
-    LISTEN_HOST,
-    LISTEN_PORT,
-    STDIO_SUFFIX,
-    Egress,
-    Policy,
-    StdioServer,
-    Upstream,
-)
+from bright_registry.egress import CA, LISTEN, LISTEN_HOST, LISTEN_PORT, Egress, Policy, Upstream
 
 log = logging.getLogger(__name__)
 
@@ -59,6 +49,18 @@ class Credential:
                 token = base64.b64encode(f"{user}:{password}".encode()).decode()
                 headers["Authorization"] = f"Basic {token}"
         return headers
+
+
+@dataclass
+class McpServer:
+    """An HTTP MCP server on the host, which agents reach through their proxy, at
+    http://LISTEN/mcp-<name>, with neither its headers nor its socket."""
+
+    name: str
+    url: str
+    headers: Mapping[str, str] = field(default_factory=dict)
+    socket: str | None = None
+    """Its unix socket, if it listens on one; the URL then gives only the path."""
 
 
 @dataclass
@@ -187,9 +189,9 @@ class Sandbox:
     async def start(
         self,
         session_id: str,
-        servers: Sequence[HttpMcpServer | McpServerStdio],
+        servers: Sequence[McpServer],
         env: Mapping[str, str],
-    ) -> tuple[Egress, list[HttpMcpServer | McpServerStdio]]:
+    ) -> tuple[Egress, list[HttpMcpServer]]:
         """Readies the session's container and starts its proxy, with `env` filled
         into its credentials. Returns the proxy, to close when the agent stops, and the
         MCP servers as the agent sees them: through the proxy, with no secrets."""
@@ -207,36 +209,23 @@ class Sandbox:
 
     def policy(
         self,
-        servers: Sequence[HttpMcpServer | McpServerStdio],
+        servers: Sequence[McpServer],
         env: Mapping[str, str],
-    ) -> tuple[Policy, list[HttpMcpServer | McpServerStdio]]:
+    ) -> tuple[Policy, list[HttpMcpServer]]:
         upstreams = {
             name: Upstream(u.url, fill_headers(u.headers, env), u.paths, u.models)
             for name, u in self.spec.upstreams.items()
         }
-        stdio: dict[str, StdioServer] = {}
-        visible: list[HttpMcpServer | McpServerStdio] = []
+        visible: list[HttpMcpServer] = []
         for s in servers:
-            if isinstance(s, HttpMcpServer):
-                route = f"mcp-{s.name}"
-                path = urlsplit(s.url).path or "/"
-                upstreams[route] = Upstream(s.url, {h.name: h.value for h in s.headers}, [path])
-                visible.append(s.model_copy(update={"url": f"http://{LISTEN}/{route}", "headers": []}))
-            else:
-                stdio[s.name] = StdioServer(s.command, s.args, {e.name: e.value for e in s.env})
-                visible.append(
-                    McpServerStdio(
-                        name=s.name,
-                        command="socat",
-                        args=["STDIO", f"PROXY:{LISTEN_HOST}:{s.name}{STDIO_SUFFIX}:1,proxyport={LISTEN_PORT}"],
-                        env=[],
-                    )
-                )
+            route = f"mcp-{s.name}"
+            path = urlsplit(s.url).path or "/"
+            upstreams[route] = Upstream(s.url, s.headers, [path], socket=s.socket, traced=True)
+            visible.append(HttpMcpServer(type="http", name=s.name, url=f"http://{LISTEN}/{route}", headers=[]))
         policy = Policy(
             allow=self.spec.allow,
             upstreams=upstreams,
             credentials={host: c.fill(env) for host, c in self.spec.credentials.items()},
-            stdio=stdio,
         )
         return policy, visible
 

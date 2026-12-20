@@ -3,12 +3,11 @@ session, which the sandbox reaches at LISTEN. It lets through only what the sess
 policy allows, and adds credentials on the way out, so the sandbox never holds them.
 
 - Upstreams: `http://LISTEN/<name>/<path>` goes to the upstream's URL plus <path>, with
-  its headers set, e.g. the model gateway or an MCP server on the host. `paths` and
-  `models` limit what the sandbox may ask of it.
+  its headers set, e.g. the model gateway or an MCP server on the host, over TCP or
+  its unix socket. `paths` and `models` limit what the sandbox may ask of it. A traced
+  upstream also gets a traceparent header: the span the session's agent is in now.
 - Credentials: HTTPS to one of their hosts is intercepted, with a certificate from the
   sandbox's CA, to set their headers.
-- Stdio servers: CONNECT `<name>.stdio.bright` runs the server on the host and joins
-  the tunnel to its stdin and stdout.
 - Allowed hosts (domains, `*.` suffixes, IPs, CIDRs, each with an optional `:port`;
   default 443, or 80 for plain HTTP) are tunneled untouched. A domain that resolves to
   a non-public address is refused unless an IP rule allows it.
@@ -42,7 +41,6 @@ log = logging.getLogger(__name__)
 
 LISTEN_HOST, LISTEN_PORT = "127.0.0.1", 3128
 LISTEN = f"{LISTEN_HOST}:{LISTEN_PORT}"
-STDIO_SUFFIX = ".stdio.bright"
 MAX_HEAD = 64 * 1024
 MAX_CHECKED_BODY = 32 * 1024 * 1024
 HOP_BY_HOP = {"connection", "proxy-connection", "proxy-authorization", "keep-alive", "te", "upgrade"}
@@ -59,6 +57,10 @@ class Upstream:
     """Path prefixes on the upstream the sandbox may request; empty allows any."""
     models: Sequence[str] = ()
     """Globs a request body's "model" must match, e.g. claude-*; empty allows any."""
+    socket: str | None = None
+    """A unix socket to reach the upstream on, over plain HTTP, in place of the URL's
+    host and port."""
+    traced: bool = False
 
     def refusal(self, path: str) -> str | None:
         segments = unquote(path).split("/")
@@ -72,13 +74,6 @@ class Upstream:
 def _under(path: str, prefix: str) -> bool:
     prefix = prefix.rstrip("/")
     return path == prefix or path.startswith(prefix + "/") or not prefix
-
-
-@dataclass
-class StdioServer:
-    command: str
-    args: Sequence[str] = ()
-    env: Mapping[str, str] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -129,7 +124,6 @@ class Policy:
     upstreams: Mapping[str, Upstream] = field(default_factory=dict)
     credentials: Mapping[str, Mapping[str, str]] = field(default_factory=dict)
     """Host → headers set on every HTTPS request to it."""
-    stdio: Mapping[str, StdioServer] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
         self._rules = [_Rule.parse(r) for r in self.allow]
@@ -266,6 +260,8 @@ class Egress:
         self._resolve = resolve or _resolve
         self._server: asyncio.Server | None = None
         self._handlers: set[asyncio.Task] = set()
+        self.traceparent: str | None = None
+        """Set on requests to traced upstreams."""
 
     async def start(self) -> None:
         self.path.unlink(missing_ok=True)
@@ -298,8 +294,6 @@ class Egress:
         request = await _read_request(reader)
         if request.method == "CONNECT":
             host, port = _host_port(request.target, 443)
-            if host.endswith(STDIO_SUFFIX):
-                return await self._stdio(host.removesuffix(STDIO_SUFFIX), reader, writer)
             if host in self.policy.credentials:
                 return await self._intercept(host, port, reader, writer)
             upstream = await self._connect_allowed(host, port, 443)
@@ -329,9 +323,15 @@ class Egress:
         body = await _checked_body(request, reader, upstream.models, name)
         if url.query:
             target += f"?{url.query}"
-        tls = self.upstream_tls if base.scheme == "https" else None
-        connection = await _open([base.hostname], base.port or (443 if tls else 80), tls)
-        await _forward(request, target, base.netloc, upstream.headers, reader, writer, connection, body)
+        if upstream.socket:
+            connection = await _open_unix(upstream.socket)
+        else:
+            tls = self.upstream_tls if base.scheme == "https" else None
+            connection = await _open([base.hostname], base.port or (443 if tls else 80), tls)
+        headers = dict(upstream.headers)
+        if upstream.traced and self.traceparent:
+            headers["traceparent"] = self.traceparent
+        await _forward(request, target, base.netloc, headers, reader, writer, connection, body)
 
     async def _intercept(self, host: str, port: int, reader, writer) -> None:
         writer.write(ESTABLISHED)
@@ -360,28 +360,6 @@ class Egress:
                 raise _Refused(403, f"{host} resolves to no address allowed from the sandbox")
         return await _open(addresses, port, tls, host)
 
-    async def _stdio(self, name: str, reader, writer) -> None:
-        server = self.policy.stdio.get(name)
-        if server is None:
-            raise _Refused(404, f"no stdio server {name!r}")
-        proc = await asyncio.create_subprocess_exec(
-            server.command,
-            *server.args,
-            env={**os.environ, **server.env},
-            stdin=asyncio.subprocess.PIPE,
-            stdout=asyncio.subprocess.PIPE,
-        )
-        writer.write(ESTABLISHED)
-        try:
-            await _splice(reader, writer, proc.stdout, proc.stdin)
-        finally:
-            if proc.returncode is None:
-                proc.terminate()
-                try:
-                    await asyncio.wait_for(proc.wait(), 5)
-                except TimeoutError:
-                    proc.kill()
-
 
 class _Refused(Exception):
     def __init__(self, status: int, reason: str):
@@ -405,6 +383,13 @@ async def _open(addresses: Sequence[str], port: int, tls: ssl.SSLContext | None,
         except OSError as e:
             error = e
     raise _Refused(502, f"cannot reach {server_hostname or addresses[0]}:{port}: {error}")
+
+
+async def _open_unix(path: str):
+    try:
+        return await asyncio.open_unix_connection(path, limit=MAX_HEAD)
+    except OSError as e:
+        raise _Refused(502, f"cannot reach {path}: {e}") from None
 
 
 async def _read_request(reader: asyncio.StreamReader) -> _Request:

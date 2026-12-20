@@ -39,4 +39,4 @@ Tags are kept in Jellyfin's database, not written to the files. Jellyfin's item 
 - `JELLYFIN_FRIEND_LIBRARIES`: the friend's music libraries by name, comma separated; default none.
 - `JELLYFIN_LINK_COMMAND`: the command `link_album` runs, split like a shell command line, e.g. `ssh -i <key> -o BatchMode=yes <user>@<media host>`; without it linking is off.
 
-Run it with `uv run jellyfin-mcp` (stdio). Tests run offline: `uv run pytest mcp/jellyfin-mcp`.
+It serves MCP over HTTP at `/mcp`, stateless, on the unix socket systemd passes it (socket activation); the NixOS module's `services.bright-registry.mcp.<name>` runs it so. A secret variable can instead be a systemd credential of the same name, which it reads first. Tests run offline: `uv run pytest mcp/jellyfin-mcp`.

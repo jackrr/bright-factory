@@ -11,18 +11,17 @@ Code: `registry/src/bright_registry/sandbox.py` (containers) and `egress.py` (th
 
 ## The egress proxy
 
-One per session, served by the registry on `<dir>/<session>/egress.sock`. It handles four kinds of request:
+One per session, served by the registry on `<dir>/<session>/egress.sock`. It handles three kinds of request:
 
 | Request | What happens |
 | --- | --- |
-| `http://127.0.0.1:3128/<name>/<path>` | **Upstream:** sent to the upstream's `url` plus `<path>`, with its `headers` set. For services on the host: the model gateway, OTLP intake, HTTP MCP servers. `paths` limits the path prefixes allowed, and `models` limits the request body's `model` (globs). An upstream that adds a powerful key needs both. |
+| `http://127.0.0.1:3128/<name>/<path>` | **Upstream:** sent to the upstream's `url` plus `<path>`, with its `headers` set, over TCP or its unix `socket`. For services on the host: the model gateway, OTLP intake, MCP servers. `paths` limits the path prefixes allowed, and `models` limits the request body's `model` (globs). An upstream that adds a powerful key needs both. |
 | HTTPS to a host in `credentials` | **Intercepted:** TLS is terminated with a certificate from the registry's sandbox CA, the host's headers are set, and the request goes on over real TLS. |
-| `CONNECT <name>.stdio.bright` | **Stdio MCP server:** the registry runs `[mcp.<name>]` on the host and joins the tunnel to its stdin and stdout. The sandbox's MCP config runs `socat` to reach it. |
 | Anything to a host in `allow` | **Tunneled** untouched. An entry covers port 443 (or 80 for plain HTTP) unless it names a port, e.g. `"10.0.0.0/8:5432"`. A domain resolving to a loopback, private or link-local address is refused unless an IP or CIDR in `allow` covers it. |
 
 Everything else gets a 403, logged as `egress <session> refused: ...` in the registry's journal. That log is how to grow an allowlist.
 
-The registry hands MCP servers to sandboxed agents through the proxy automatically. The sessions server becomes `http://127.0.0.1:3128/mcp-sessions`, with its bearer token added by the proxy. HTTP `[mcp.*]` servers become `mcp-<name>`, with their `headers` kept out of the sandbox. Each is limited to its URL's path. Stdio `[mcp.*]` servers run on the host, with their `pass_env` secrets and tracing as before.
+The registry hands MCP servers to sandboxed agents through the proxy automatically. The sessions server becomes `http://127.0.0.1:3128/mcp-sessions`, with its bearer token added by the proxy. `[mcp.*]` servers become `mcp-<name>`, with their `headers` and `socket` kept out of the sandbox. Each is limited to its URL's path. The proxy sets each MCP request's `traceparent` header to the span the agent is in, its open tool call or else its turn, replacing any the agent sent.
 
 Header values are templates: `{NAME}` is the registry's or the session's variable. A header whose variable is unset is left out. The CA lives in the registry's state directory (`sandbox-ca/`). Each new container gets it at `/etc/bright-ca.pem`, alongside the public roots, and `SSL_CERT_FILE`, `NODE_EXTRA_CA_CERTS`, `GIT_SSL_CAINFO`, `CURL_CA_BUNDLE` and `REQUESTS_CA_BUNDLE` point there.
 

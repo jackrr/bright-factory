@@ -19,4 +19,4 @@ A TMDB failure (missing or rejected key, TMDB down) comes back as a tool error t
 - `TMDB_API_KEY` (required): TMDB API key (v3).
 - `MOVIES_DB_PATH`: the SQLite library; default `~/.movies/movies.db`.
 
-Run it with `uv run movies` (stdio). Tests run offline: `uv run pytest mcp/movies`.
+It serves MCP over HTTP at `/mcp`, stateless, on the unix socket systemd passes it (socket activation); the NixOS module's `services.bright-registry.mcp.<name>` runs it so. A secret variable can instead be a systemd credential of the same name, which it reads first. Tests run offline: `uv run pytest mcp/movies`.

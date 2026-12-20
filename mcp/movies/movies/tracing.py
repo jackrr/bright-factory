@@ -16,16 +16,15 @@ from pydantic import BaseModel
 
 
 def setup(server: MCPServer) -> None:
-    """Exports the MCP SDK's request spans when given an OTLP endpoint, under the
-    agent session's trace when given its TRACEPARENT. The registry passes both."""
+    """Exports the MCP SDK's request spans when given an OTLP endpoint, each under
+    the span its request's traceparent header names: the registry sets it to the
+    agent's tool call."""
     if not os.environ.get("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT"):
         return
     provider = TracerProvider(resource=Resource.create())
     provider.add_span_processor(BatchSpanProcessor(OTLPSpanExporter()))
     trace.set_tracer_provider(provider)
     atexit.register(provider.shutdown)
-    if traceparent := os.environ.get("TRACEPARENT"):
-        context.attach(_extract(traceparent))
     server.middleware.insert(0, _follow_agent)
     server.middleware.append(_record_tool_io)
     logging.getLogger("mcp.server.mcpserver").addHandler(_RecordException())
@@ -44,13 +43,10 @@ class _RecordException(logging.Handler):
 
 
 async def _follow_agent(ctx: ServerRequestContext[Any, Any], call_next: CallNext) -> HandlerResult:
-    """Files each request under the span the registry says the agent is in now, e.g.
-    the tool call that made it, read from BRIGHT_TRACEPARENT_FILE."""
-    try:
-        with open(os.environ["BRIGHT_TRACEPARENT_FILE"]) as f:
-            token = context.attach(_extract(f.read().strip()))
-    except (KeyError, OSError):
+    traceparent = ctx.request.headers.get("traceparent") if ctx.request is not None else None
+    if not traceparent:
         return await call_next(ctx)
+    token = context.attach(_extract(traceparent))
     try:
         return await call_next(ctx)
     finally:

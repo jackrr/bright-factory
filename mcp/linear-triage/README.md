@@ -25,4 +25,4 @@ The server doesn't rank todos. Deciding what to do soon or right now is left to 
 - `LINEAR_CLIENT_ID`, `LINEAR_CLIENT_SECRET` (required): the OAuth app's credentials.
 - `LINEAR_TEAM_KEY`: the team todos live in; default `JAC`.
 
-Run it with `uv run linear-triage` (stdio). Tests run offline: `uv run pytest mcp/linear-triage`.
+It serves MCP over HTTP at `/mcp`, stateless, on the unix socket systemd passes it (socket activation); the NixOS module's `services.bright-registry.mcp.<name>` runs it so. A secret variable can instead be a systemd credential of the same name, which it reads first. Tests run offline: `uv run pytest mcp/linear-triage`.

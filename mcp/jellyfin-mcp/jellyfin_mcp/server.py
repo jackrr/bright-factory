@@ -5,6 +5,7 @@ from jellyfin_mcp.client import JellyfinClient
 from jellyfin_mcp.config import load_config
 from jellyfin_mcp.library import AlbumSort, MusicLibrary, Owner, TrackSort
 from jellyfin_mcp.linker import Action, Linker
+from jellyfin_mcp.serve import serve
 
 mcp = MCPServer(
     "jellyfin-mcp",
@@ -208,7 +209,7 @@ def unlink_album(album_id: str) -> dict:
 
 def main() -> None:
     tracing.setup(mcp)
-    mcp.run()
+    serve(mcp)
 
 
 if __name__ == "__main__":

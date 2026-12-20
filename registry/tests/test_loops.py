@@ -169,11 +169,12 @@ def test_config_seeds_loops_agents_cannot_change(tmp_path, monkeypatch, capsys):
     definition = (Path(__file__).parents[2] / "agents" / "code-review.toml").read_text()
     cfg = tmp_path / "registry.toml"
     cfg.write_text(
-        f'db = "{tmp_path / "r.db"}"\n[harness.claude-code]\ncommand = "x"\n'
+        f'db = "{tmp_path / "r.db"}"\n[harness.claude-code]\ncommand = "x"\nsandbox = {{ image = "i" }}\n'
         f"[github]\napp_id = 1\n[loop.code-review]\n"
         + definition.replace("[[triggers]]", "[[loop.code-review.triggers]]")
     )
     monkeypatch.setenv("BRIGHT_REGISTRY_CONFIG", str(cfg))
+    monkeypatch.setenv("STATE_DIRECTORY", str(tmp_path))
     from bright_registry import config
 
     (seeded,) = config.load().loops
