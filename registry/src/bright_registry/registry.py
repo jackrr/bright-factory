@@ -18,12 +18,13 @@ from bright_protocol import (
     SessionEvent,
     StatusPart,
     TextDeltaEvent,
+    ToolCallEvent,
 )
 from opentelemetry import context
 from opentelemetry.trace import Link
 
 from bright_registry import tracing
-from bright_registry.bus import Bus
+from bright_registry.bus import Bus, describe
 from bright_registry.harness import Harness, Turn, message_text, no_env
 from bright_registry.store import Event, Question, Store, now
 
@@ -443,6 +444,10 @@ class Registry:
             m = self._append(session_id, "agent", parts, sender_id=session_id)
             replies.append(message_text(m))
 
+        def publish(event: TextDeltaEvent | ToolCallEvent) -> None:
+            log.info("session %s: agent sent %s", session_id, describe(event))
+            self.bus.publish(event)
+
         turn = Turn(
             session=session,
             prompt=prompt,
@@ -452,10 +457,10 @@ class Registry:
                 if e.message.id not in prompt_ids
             ],
             emit=emit,
-            emit_delta=lambda text: self.bus.publish(
+            emit_delta=lambda text: publish(
                 TextDeltaEvent(type="text-delta", session_id=session_id, text=text)
             ),
-            emit_tool_call=self.bus.publish,
+            emit_tool_call=publish,
             request_approval=lambda action, tool_call_id: self.request_approval(
                 session_id, action, tool_call_id
             ),
