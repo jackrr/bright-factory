@@ -18,9 +18,13 @@ mcp = MCPServer(
     "movies",
     instructions=(
         "The user's movie library: their watchlist and the films they've watched, "
-        "with ratings and TMDB metadata. To recommend something, turn the user's mood, "
-        "available time and company into search_movies filters (genre, max_runtime, "
-        "is_watchlist=True, ...) and pick from the results. To add, remove or log a "
+        "with ratings, likes and TMDB metadata. To recommend something, first learn their "
+        "taste from the films they liked or rated highly (search_movies with is_liked=True, "
+        "or min_rating=4): the directors, cast, genres, countries and eras those share. "
+        "Then turn the user's mood, available time and company into search_movies filters "
+        "(genre, max_runtime, is_watchlist=True, ...) and pick from the results what fits "
+        "that taste best. When the user says whether they liked a film they watched, "
+        "record it with mark_watched's liked. To add, remove or log a "
         "film, find its tmdb_id with search_tmdb first; when several films match, "
         "get_tmdb_details tells them apart."
     ),
@@ -98,8 +102,8 @@ def search_movies(
 
 @mcp.tool()
 def search_tmdb(title: str, year: int | None = None) -> list[dict]:
-    """Find films on TMDB by title, with whether each is already watched or on the
-    watchlist. Use it to get the tmdb_id for the other tools. TMDB matches titles
+    """Find films on TMDB by title, with whether each is already watched, liked or on
+    the watchlist. Use it to get the tmdb_id for the other tools. TMDB matches titles
     closely, so when no result's title matches the one asked for, search again with
     other plausible spellings: the user may have mistyped it, or spelled it right
     and the title itself is unusual (e.g. "Werwulf", not "Werewolf")."""
@@ -110,7 +114,7 @@ def search_tmdb(title: str, year: int | None = None) -> list[dict]:
 @mcp.tool()
 def get_tmdb_details(tmdb_ids: Annotated[list[int], Field(min_length=1, max_length=10)]) -> list[dict]:
     """Director, cast, genres, runtime, country and overview of films by TMDB id, with
-    whether each is already watched or on the watchlist. Use it to tell apart films
+    whether each is already watched, liked or on the watchlist. Use it to tell apart films
     that share a title, or when the user asks about a film."""
     with _db() as conn:
         return tools.tmdb_details(conn, _tmdb(), tmdb_ids)
@@ -139,8 +143,9 @@ def mark_watched(
     liked: bool | None = None,
     watched_date: str | None = None,
 ) -> dict:
-    """Log a film as watched by TMDB id and take it off the watchlist. rating is
-    0.5-5 in half stars; watched_date is YYYY-MM-DD, default today."""
+    """Log a film as watched by TMDB id and take it off the watchlist, or change the
+    rating or like of a film already watched. rating is 0.5-5 in half stars;
+    watched_date is YYYY-MM-DD, default the date already logged, else today."""
     with _db() as conn:
         film = tools.mark_watched(
             conn, _tmdb(), tmdb_id, rating=rating, liked=liked, watched_date=watched_date

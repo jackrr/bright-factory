@@ -1,4 +1,5 @@
 import json
+from datetime import date
 from pathlib import Path
 
 import httpx
@@ -62,6 +63,7 @@ def test_search_tmdb_marks_library_status(conn):
     assert result["year"] == 2019
     assert result["is_watchlist"] is True
     assert result["is_watched"] is False
+    assert result["is_liked"] is False
 
 
 def test_add_to_watchlist_creates_film_from_tmdb(conn):
@@ -113,6 +115,23 @@ def test_mark_watched_takes_film_off_watchlist(conn):
     assert count_films(conn) == 1
 
 
+def test_mark_watched_keeps_date_of_film_already_watched(conn):
+    client = tmdb_client()
+    mark_watched(conn, client, PARASITE, rating=4.0, watched_date="2026-12-17")
+
+    film = mark_watched(conn, client, PARASITE, liked=True)
+
+    assert film.is_liked is True
+    assert film.user_rating == 4.0
+    assert film.watched_date == "2026-12-17"
+
+
+def test_mark_watched_defaults_date_to_today(conn):
+    film = mark_watched(conn, tmdb_client(), PARASITE)
+
+    assert film.watched_date == date.today().isoformat()
+
+
 def test_tmdb_details_tells_films_apart(conn):
     client = tmdb_client()
     add_to_watchlist(conn, client, PARASITE)
@@ -123,6 +142,7 @@ def test_tmdb_details_tells_films_apart(conn):
     assert details["director"] == "Bong Joon-ho"
     assert details["cast"]
     assert details["is_watchlist"] is True
+    assert details["is_liked"] is False
 
 
 @pytest.mark.parametrize(

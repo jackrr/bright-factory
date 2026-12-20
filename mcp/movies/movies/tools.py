@@ -21,6 +21,7 @@ def search_tmdb(
                 "overview": movie.get("overview"),
                 "is_watched": bool(film and film.is_watched),
                 "is_watchlist": bool(film and film.is_watchlist),
+                "is_liked": bool(film and film.is_liked),
             }
         )
     return results
@@ -38,6 +39,7 @@ def tmdb_details(
                 **asdict(metadata),
                 "is_watched": bool(film and film.is_watched),
                 "is_watchlist": bool(film and film.is_watchlist),
+                "is_liked": bool(film and film.is_liked),
             }
         )
     return results
@@ -67,9 +69,9 @@ def mark_watched(
     watched_date: str | None = None,
 ) -> Film:
     film = _library_film(conn, tmdb_client, tmdb_id)
+    film.watched_date = watched_date or film.watched_date or date.today().isoformat()
     film.is_watched = True
     film.is_watchlist = False
-    film.watched_date = watched_date or date.today().isoformat()
     if rating is not None:
         film.user_rating = rating
     if liked is not None:
