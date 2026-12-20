@@ -7,6 +7,10 @@ from mcp.server.mcpserver.exceptions import ToolError
 class JellyfinError(ToolError):
     """A Jellyfin request failed; the message says why, for the agent to read."""
 
+    def __init__(self, message: str, status: int | None = None):
+        super().__init__(message)
+        self.status = status
+
 
 class JellyfinClient:
     """Talks to Jellyfin's REST API with an API key."""
@@ -42,7 +46,8 @@ class JellyfinClient:
             raise JellyfinError("Jellyfin rejected the API key (401)")
         if response.is_error:
             raise JellyfinError(
-                f"Jellyfin answered {response.status_code} to {method} {path}: {response.text[:200]}"
+                f"Jellyfin answered {response.status_code} to {method} {path}: {response.text[:200]}",
+                response.status_code,
             )
         if not response.content:
             return None
