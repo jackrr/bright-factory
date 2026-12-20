@@ -99,13 +99,33 @@ class MusicLibrary:
         )
 
     def _search(
-        self, owner: Owner | None, sort: str, limit: int, offset: int, **params: Any
+        self,
+        owner: Owner | None,
+        sort: str,
+        limit: int,
+        offset: int,
+        keep: Callable[[dict], bool] | None = None,
+        **params: Any,
     ) -> tuple[int, list[tuple[Owner, dict]]]:
         """Items from each library of the owner (or all), merged in sort order, each
-        with the owner of the library it came from."""
+        with the owner of the library it came from. With keep, only the items it keeps:
+        every match is fetched, then filtered, sorted and paged here."""
         libraries = [lib for lib in self.libraries if owner is None or lib.owner == owner]
         if not libraries:
             raise JellyfinError(f"no Jellyfin libraries are configured as {owner}")
+        if keep is not None:
+            kept = [
+                (library.owner, item)
+                for library in libraries
+                for item in self._library_items(library, **params).get("Items") or []
+                if keep(item)
+            ]
+            if sort == "random":
+                random.shuffle(kept)
+                return len(kept), kept[:limit]
+            order = SORTS[sort]
+            kept.sort(key=lambda pair: order.key(pair[1]), reverse=order.reverse)
+            return len(kept), kept[offset : offset + limit]
         if sort == "random":
             return self._sample(libraries, limit, params)
         order = SORTS[sort]
@@ -165,12 +185,25 @@ class MusicLibrary:
         sort: AlbumSort = "name",
         limit: int = 25,
         offset: int = 0,
+        not_in_my_library: bool = False,
     ) -> dict:
+        mine: dict[tuple, dict] | None = None
+        keep = None
+        if not_in_my_library:
+            if owner == "mine":
+                return {"matching": 0, "albums": []}
+            owner = "theirs"
+            mine = self._my_albums()
+
+            def keep(item: dict) -> bool:
+                return self.my_copy(item, mine) is None
+
         total, albums = self._search(
             owner,
             sort,
             limit,
             offset,
+            keep,
             includeItemTypes="MusicAlbum",
             searchTerm=text or None,
             artists=artist,
@@ -179,9 +212,16 @@ class MusicLibrary:
             genres=_pipe(genres),
         )
         plays = self._album_plays([a["Id"] for _, a in albums])
+        if mine is None and any(o == "theirs" for o, _ in albums):
+            mine = self._my_albums()
         return {
             "matching": total,
-            "albums": [self.album(a, owner, plays.get(a["Id"], [])) for owner, a in albums],
+            "albums": [
+                self.album(
+                    a, o, plays.get(a["Id"], []), o == "mine" or self.my_copy(a, mine or {}) is not None
+                )
+                for o, a in albums
+            ],
         }
 
     def search_tracks(
@@ -248,9 +288,31 @@ class MusicLibrary:
         tracks = page.get("Items") or []
         owner = self.owner_of(album.get("Path"))
         return {
-            **self.album(album, owner, [_user_data(t) for t in tracks]),
+            **self.album(
+                album,
+                owner,
+                [_user_data(t) for t in tracks],
+                owner == "mine" or self.my_copy(album) is not None,
+            ),
             "tracks": [self.track(t, owner) for t in tracks],
         }
+
+    def _my_albums(self) -> dict[tuple, dict]:
+        """Every album in my libraries, by each of its _album_keys."""
+        index: dict[tuple, dict] = {}
+        for library in self.libraries:
+            if library.owner != "mine":
+                continue
+            for item in self._library_items(library, includeItemTypes="MusicAlbum").get("Items") or []:
+                for key in _album_keys(item):
+                    index.setdefault(key, item)
+        return index
+
+    def my_copy(self, album: dict, mine: dict[tuple, dict] | None = None) -> dict | None:
+        """My album that is the same as this one, e.g. a linked copy of the friend's: same
+        MusicBrainz release group, or same artist and name. mine is from _my_albums."""
+        mine = self._my_albums() if mine is None else mine
+        return next((mine[key] for key in _album_keys(album) if key in mine), None)
 
     def item(self, item_id: str) -> dict:
         try:
@@ -265,16 +327,18 @@ class MusicLibrary:
         except JellyfinError as e:
             raise JellyfinError(f"no Jellyfin item {item_id}: {e}", e.status) from e
 
-    def album(self, item: dict, owner: Owner | None, track_plays: list[dict]) -> dict:
+    def album(
+        self, item: dict, owner: Owner | None, track_plays: list[dict], in_my_library: bool
+    ) -> dict:
         user_data = _user_data(item)
         played = [p["LastPlayedDate"] for p in track_plays if p.get("LastPlayedDate")]
         return {
             "id": item["Id"],
             "name": item["Name"],
-            "artists": [a["Name"] for a in item.get("AlbumArtists") or []]
-            or ([item["AlbumArtist"]] if item.get("AlbumArtist") else []),
+            "artists": _artists(item),
             "year": item.get("ProductionYear"),
             "owner": owner,
+            "in_my_library": in_my_library,
             "favorite": bool(user_data.get("IsFavorite")),
             "play_count": sum(p.get("PlayCount") or 0 for p in track_plays),
             "last_played": max(played) if played else None,
@@ -425,6 +489,22 @@ def musicbrainz(provider_ids: dict | None) -> dict[str, str]:
         for key, value in (provider_ids or {}).items()
         if key.startswith("MusicBrainz") and value
     }
+
+
+def _artists(item: dict) -> list[str]:
+    return [a["Name"] for a in item.get("AlbumArtists") or []] or (
+        [item["AlbumArtist"]] if item.get("AlbumArtist") else []
+    )
+
+
+def _album_keys(item: dict) -> list[tuple[str, ...]]:
+    """What another copy of the album would share with it: its MusicBrainz release
+    group, or an artist and its name, ignoring case."""
+    name = item["Name"].strip().casefold()
+    keys: list[tuple[str, ...]] = [("name", a.strip().casefold(), name) for a in _artists(item)]
+    if release_group := (item.get("ProviderIds") or {}).get("MusicBrainzReleaseGroup"):
+        keys.insert(0, ("release_group", release_group))
+    return keys
 
 
 def _user_data(item: dict) -> dict:

@@ -34,6 +34,11 @@ class Linker:
         item = self.library.item(album_id)
         if item.get("Type") != "MusicAlbum":
             raise JellyfinError(f"{album_id} is a {item.get('Type')}, not an album")
+        if action == "link" and (copy := self.library.my_copy(item)):
+            raise JellyfinError(
+                f"{item['Name']} ({album_id}) is already in the user's library as "
+                f"{copy['Name']} ({copy['Id']}); use that one instead of linking"
+            )
         source, folder = self._friends_folder(item)
         target = self._my_folder()
         request = json.dumps({"action": action, "from": source, "to": target, "album": folder})
