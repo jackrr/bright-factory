@@ -1,10 +1,11 @@
 # An agent sandbox image, what each session's filesystem starts from: a base toolset plus
-# `packages`, and the `agent` user (uid 1000) the registry runs agents as.
+# `packages` and `env`, and the `agent` user (uid 1000) the registry runs agents as.
 { pkgs }:
 {
   name ? "bright-agent",
   tag ? "latest",
   packages ? [ ],
+  env ? { },
 }:
 let
   base = with pkgs; [
@@ -25,7 +26,7 @@ let
     socat
     cacert
   ];
-  env = pkgs.buildEnv {
+  root = pkgs.buildEnv {
     name = "${name}-env";
     paths = base ++ packages;
     pathsToLink = [ "/bin" "/share" "/etc" "/lib" ];
@@ -34,7 +35,7 @@ in
 pkgs.dockerTools.streamLayeredImage {
   inherit name tag;
   contents = [
-    env
+    root
     (pkgs.dockerTools.fakeNss.override {
       extraPasswdLines = [ "agent:x:1000:1000:agent:/home/agent:/bin/bash" ];
       extraGroupLines = [ "agent:x:1000:" ];
@@ -54,7 +55,7 @@ pkgs.dockerTools.streamLayeredImage {
       "HOME=/home/agent"
       "USER=agent"
       "LANG=C.UTF-8"
-    ];
+    ] ++ pkgs.lib.mapAttrsToList (k: v: "${k}=${v}") env;
     WorkingDir = "/home/agent";
   };
 }

@@ -63,6 +63,27 @@ headers = { Authorization = "Bearer t" }
         ]
 
 
+def test_harness_instructions_follow_the_top_level_ones(tmp_path):
+    cfg = load(
+        tmp_path,
+        """
+instructions = "Recall first."
+
+[harness.dev]
+command = "claude-agent-acp"
+instructions = "Open a pull request."
+sandbox = { image = "i" }
+
+[harness.other]
+command = "other-acp"
+sandbox = { image = "i" }
+""",
+    )
+
+    assert cfg.harnesses["dev"].instructions == "Recall first.\n\nOpen a pull request."
+    assert cfg.harnesses["other"].instructions == "Recall first."
+
+
 def test_tracing(tmp_path):
     cfg = load(tmp_path, '[tracing]\nendpoint = "http://phoenix/v1/traces"\n')
     assert cfg.tracing == config.TracingConfig(endpoint="http://phoenix/v1/traces")

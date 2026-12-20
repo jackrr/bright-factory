@@ -40,6 +40,17 @@
       );
 
       protocolTypes = import ./nix/protocol.nix { inherit pkgs; src = ./.; };
+
+      dev = {
+        packages = [ python pkgs.uv pkgs.nodejs ];
+        env = {
+          UV_PYTHON = python.interpreter;
+          UV_PYTHON_DOWNLOADS = "never";
+          # matches @playwright/test in clients/web/package.json
+          PLAYWRIGHT_BROWSERS_PATH = "${pkgs.playwright-driver.browsers-chromium}";
+          PLAYWRIGHT_SKIP_VALIDATE_HOST_REQUIREMENTS = "true";
+        };
+      };
     in
     {
       packages.${system} = rec {
@@ -66,6 +77,17 @@
       nixosModules.default = import ./nix/module.nix self;
 
       lib.sandboxImage = pkgs: import ./nix/sandbox-image.nix { inherit pkgs; };
+
+      # The dev shell's tools and variables, for the dev agent: see agents/dev/README.md.
+      lib.devSandboxImage = hostPkgs: { packages ? [ ], ... }@args:
+        self.lib.sandboxImage hostPkgs (args // {
+          name = args.name or "bright-dev";
+          packages = dev.packages ++ packages;
+          env = dev.env // {
+            # Chromium finds no fonts without it, outside NixOS
+            FONTCONFIG_FILE = "${pkgs.makeFontsConf { fontDirectories = [ pkgs.dejavu_fonts ]; }}";
+          };
+        });
 
       checks.${system} = {
         protocol-up-to-date = pkgs.runCommand "protocol-up-to-date" { } ''
@@ -109,14 +131,7 @@
       };
 
       devShells.${system}.default = pkgs.mkShell {
-        packages = [ python pkgs.uv pkgs.nodejs ];
-        env = {
-          UV_PYTHON = python.interpreter;
-          UV_PYTHON_DOWNLOADS = "never";
-          # matches @playwright/test in clients/web/package.json
-          PLAYWRIGHT_BROWSERS_PATH = "${pkgs.playwright-driver.browsers-chromium}";
-          PLAYWRIGHT_SKIP_VALIDATE_HOST_REQUIREMENTS = "true";
-        };
+        inherit (dev) packages env;
         shellHook = ''
           unset PYTHONPATH
         '';

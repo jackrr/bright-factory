@@ -58,6 +58,7 @@ def test_needs_a_session_token(client, registry):
     assert {t["name"] for t in tools} == {
         "spawn_session",
         "send_to_session",
+        "send_to_parent",
         "list_children",
         "ask_parent",
         "answer_child",
@@ -152,6 +153,20 @@ def test_ask_parent_and_answer_child(client, registry, harness):
     assert "already answered" in error(
         client, token, "answer_child", question_id=asked[0]["question_id"], answer="x"
     )
+
+
+def test_send_to_parent_wakes_it_with_the_message(client, registry, harness):
+    parent, token = agent_session(client, registry)
+    child = ok(client, token, "spawn_session", task="t")
+    idle(client, registry)
+    child_token = client.portal.call(registry.issue_token, child["id"])
+
+    ok(client, child_token, "send_to_parent", message="opened #42")
+    idle(client, registry)
+    assert harness.prompts(parent.id) == [
+        [f"Message from child session {child['id']}: opened #42"]
+    ]
+    assert "no parent" in error(client, token, "send_to_parent", message="hi")
 
 
 def test_only_the_asked_parent_answers(client, registry):
