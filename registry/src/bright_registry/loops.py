@@ -21,7 +21,7 @@ class Trigger(BaseModel):
     event: str = Field(description="The source's event type, e.g. pull_request.opened.")
     match: dict[str, str] = Field(
         default_factory=dict,
-        description="Event field -> regex the field's value must contain (re.search).",
+        description="Event field -> regex the field's whole value must match (re.fullmatch).",
     )
     dedup: str = Field(
         default="{id}",
@@ -214,7 +214,7 @@ class Loops:
 
 def _matches(trigger: Trigger, event: SourceEvent) -> bool:
     return trigger.event == event.type and all(
-        re.search(pattern, event.fields.get(name, ""))
+        re.fullmatch(pattern, event.fields.get(name, ""))
         for name, pattern in trigger.match.items()
     )
 

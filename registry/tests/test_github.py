@@ -31,9 +31,9 @@ REVIEW = Loop(
     name="review",
     source="github",
     triggers=[
-        Trigger(event="pull_request.opened", match={"draft": "^false$"}, dedup="{repo}#{number}"),
+        Trigger(event="pull_request.opened", match={"draft": "false"}, dedup="{repo}#{number}"),
         Trigger(event="pull_request.ready_for_review", dedup="{repo}#{number}"),
-        Trigger(event="issue_comment.created", match={"body": r"^/review\b"}),
+        Trigger(event="issue_comment.created", match={"body": r"/review\b.*"}),
     ],
     prompt="Review it.",
 )
@@ -213,11 +213,12 @@ async def test_webhook_and_poll_give_an_event_the_same_id(github):
     assert github.events(name, payload)[0].fields["id"] == polled[0].fields["id"]
 
 
-async def test_session_env_is_a_token_for_the_events_repo(github, api):
+async def test_session_env_reuses_the_installation_token(github, api):
     polled = []
     await github.poll(polled.append)
+    minted = len(api.token_requests)
     assert await github.session_env(polled[0]) == {"GH_TOKEN": "inst-token"}
-    assert api.token_requests[-1] == {"repositories": ["r"]}
+    assert len(api.token_requests) == minted
 
 
 def signed(body: bytes, secret=SECRET) -> str:

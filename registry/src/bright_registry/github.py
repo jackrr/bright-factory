@@ -118,15 +118,8 @@ class GitHub:
         return hmac.compare_digest(f"sha256={expected}", signature)
 
     async def session_env(self, event: SourceEvent) -> Mapping[str, str]:
-        """GH_TOKEN for the App, limited to the event's repository, for an hour."""
-        repo = event.fields["repo"].split("/", 1)[1]
-        r = await self.http.post(
-            f"/app/installations/{event.fields['installation']}/access_tokens",
-            headers=_auth(self._jwt()),
-            json={"repositories": [repo]},
-        )
-        r.raise_for_status()
-        return {"GH_TOKEN": r.json()["token"]}
+        """GH_TOKEN for the App's installation on the event's repository."""
+        return {"GH_TOKEN": await self._installation_token(event.fields["installation"])}
 
     def _own(self, comment: Mapping[str, Any]) -> bool:
         app = comment.get("performed_via_github_app") or {}

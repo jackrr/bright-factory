@@ -44,8 +44,8 @@ REVIEW = Loop(
     name="review",
     source="fake",
     triggers=[
-        Trigger(event="opened", match={"draft": "^false$"}, dedup="{repo}#{number}"),
-        Trigger(event="comment", match={"body": r"^/review\b"}),
+        Trigger(event="opened", match={"draft": "false"}, dedup="{repo}#{number}"),
+        Trigger(event="comment", match={"body": r"/review\b.*"}),
     ],
     prompt="Review it.",
 )
