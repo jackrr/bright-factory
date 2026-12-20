@@ -110,6 +110,7 @@ class Podman:
         socket_dir = self._make_dir(self.dir / secrets.token_urlsafe(24))
         bundle = socket_dir / "ca.pem"
         bundle.write_bytes(self.ca.bundle())
+        bundle.chmod(0o644)
         await self._run(
             "create",
             "--name", name,

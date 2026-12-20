@@ -102,6 +102,19 @@ async def test_runs_each_session_in_a_sandbox_of_its_own(podman, monkeypatch, tm
     assert not sockets.exists()
 
 
+async def test_ca_is_readable_by_the_sandbox_user_under_a_strict_umask(podman):
+    old = os.umask(0o077)
+    try:
+        registry = Registry(Store(), {"echo": sandboxed(podman)})
+        registry.create_session(ME, harness="echo", task=[TextPart(type="text", text="hi")])
+        await registry.idle()
+        await registry.shutdown()
+    finally:
+        os.umask(old)
+
+    assert (Path(os.environ["FAKE_PODMAN_DIR"]) / "cp-mode").read_text() == "0o644"
+
+
 async def test_session_variables_become_placeholders(podman):
     harness = sandboxed(podman)
     registry = Registry(Store(), {"echo": harness})
