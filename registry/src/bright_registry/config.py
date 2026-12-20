@@ -61,6 +61,7 @@ def load(env: dict[str, str] = os.environ) -> Config:
     env = { }  # the agent's whole environment, with the sandbox's proxy settings
     models = ["sonnet", "opus"]  # optional
     model_env = "ANTHROPIC_MODEL"  # the variable that names each entry's model; this is the default
+    instructions = "..."  # given to this harness's agents after the top-level instructions
 
     [harness.claude-code.sandbox]  # required: each session's agent runs in a podman
                                    # container of its own; see sandboxes/README.md
@@ -150,7 +151,10 @@ def load(env: dict[str, str] = os.environ) -> Config:
                 env={**h.get("env", {}), **model_env},
                 sessions_mcp_url=h.get("sessions_mcp_url", mcp_url),
                 mcp_servers=mcp_servers,
-                instructions=raw.get("instructions"),
+                instructions="\n\n".join(
+                    i for i in (raw.get("instructions"), h.get("instructions")) if i
+                )
+                or None,
             )
     default = raw.get("default_harness", next(iter(harnesses), None))
     if default is not None and default not in harnesses:

@@ -21,7 +21,8 @@ END_TURN = "end your turn: the answer arrives as your next message."
 INSTRUCTIONS = (
     "Orchestrate other agents. Spawn child sessions for work you want done, message them, "
     "and answer their questions. When you need your parent to decide something, call "
-    f"ask_parent and {END_TURN} Children's questions and status changes arrive as messages too."
+    f"ask_parent and {END_TURN} Report results to your parent with send_to_parent. Children's "
+    "messages, questions and status changes arrive as messages too."
 )
 
 
@@ -63,6 +64,21 @@ def create(
         done or failed."""
         with _tool_errors():
             return registry().children(_caller(ctx))
+
+    @server.tool()
+    async def send_to_parent(message: str, ctx: Context) -> Sent:
+        """Message your parent, e.g. with the result of your task. It wakes your parent;
+        to ask it something, use ask_parent instead."""
+        with _tool_errors():
+            caller = _caller(ctx)
+            reg = registry()
+            parent = reg.session(caller).parent_id
+            if parent is None:
+                raise RegistryError("you have no parent session; reply in your conversation")
+            queued = reg.busy(parent)
+            text = f"Message from child session {caller}: {message}"
+            m = reg.send(caller, parent, [TextPart(type="text", text=text)])
+            return Sent(message_id=m.id, queued=queued)
 
     @server.tool(description=f"Ask your parent a question. Returns right away; {END_TURN}")
     async def ask_parent(question: str, ctx: Context) -> Asked:

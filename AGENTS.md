@@ -12,6 +12,8 @@ nix develop $src -c <command>
 
 `~/.npm` is read-only there, so give npm a cache under `$TMPDIR`.
 
+In the dev agent's podman sandbox ([`agents/dev/`](agents/dev/README.md)) the dev shell's tools and variables are already set: run the commands below without `nix develop`.
+
 ## Web end-to-end tests
 
 They run in the sandbox. Run them after any change to `clients/web/`:

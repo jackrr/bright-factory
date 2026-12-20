@@ -9,6 +9,7 @@ One repo for the Bright Factory orchestrator, its protocol, agents, tools and cl
 | `protocol/` | The contract: chat API, message parts, sessions-tool schemas. JSON Schema in `protocol/schemas/` is the source of truth; Python and TypeScript types are generated from it. |
 | `registry/` | Sessions, mailboxes, routing, ACP client, sessions MCP server, chat API server and notifier. One deployable; the chat API is the registry's client-facing side, kept as its own module. |
 | `agents/assistant/` | The assistant's prompt, for an ACP harness (opencode) to run, and the Deep Agents spike's findings. |
+| `agents/dev/` | The dev agent, which turns a request to the assistant into a pull request on this repo: its prompt and setup. |
 | `agents/memory.md` | The instructions every agent session opens with: the memory write policy for the Graphiti MCP server, how to handle tool failures, and how to reply. |
 | `agents/code-review.toml` | The code review loop, as data: see [Loops](#loops). |
 | `mcp/` | MCP servers: movies (watchlist and recommendations), linear-triage (todo capture and triage), jellyfin-mcp (the music library). |
@@ -188,4 +189,4 @@ services.bright-registry.settings = {
 };
 ```
 
-`instructions` are sent as the first block of the first prompt of each agent session, before any replayed transcript; a session resumed with `session/load` already has them.
+`instructions` are sent as the first block of the first prompt of each agent session, before any replayed transcript; a session resumed with `session/load` already has them. A harness's own `instructions` (`harness.<name>.instructions`) follow them, e.g. the [dev agent](agents/dev/README.md)'s.
