@@ -26,41 +26,49 @@ services.bright-registry.sandbox.images.dev = bright-factory.lib.devSandboxImage
 
 It is tagged `localhost/bright-dev:latest`.
 
-### 2. GitHub token
+### 2. GitHub App
 
-Create a fine-grained personal access token for `jackrr/bright-factory` only, with repository
-permissions Contents: read and write, Pull requests: read and write, and Metadata: read. Put it in
-`bright-registry.env` as `BRIGHT_DEV_GH_TOKEN`. It stays in the registry; the proxy adds it to
-the agent's GitHub requests. Pull requests are then opened as Jack, so the code review loop
-reviews them.
+The dev agent acts as the [loops](../../README.md#loops)' GitHub App: the harness's
+`github_repo` gives each of its sessions a `GH_TOKEN` minted by the App for that repository, as
+a loop session gets one for its event's. Raise the App's repository permission Contents to read
+and write, so it can push branches and set auto-merge, and accept the new permission on its
+installation. To let it change `.github/workflows/`, also give it Workflows: read and write.
+
+Its pull requests are the bot's, so:
+
+- GitHub doesn't let the App approve its own pull requests: Jack approves them.
+- The code review loop's triggers match only owners, members and collaborators, and the bot is
+  none of these: it doesn't review them unless someone comments `/review`.
 
 ### 3. Harness
 
-Like `claude-code`, with its own image, GitHub credentials and package registries:
+Like `claude-code`, with its own image, the App's token and package registries:
 
 ```nix
 harness.dev = {
   command = "claude-agent-acp";
   instructions = builtins.readFile "${bright-factory}/agents/dev/dev.md";
+  github_repo = "jackrr/bright-factory";
   env = harness.claude-code.env // {
-    GH_TOKEN = "sandboxed";
-    GIT_AUTHOR_NAME = "Bright Factory dev agent";
-    GIT_AUTHOR_EMAIL = "dev-agent@bright-factory.invalid";
-    GIT_COMMITTER_NAME = "Bright Factory dev agent";
-    GIT_COMMITTER_EMAIL = "dev-agent@bright-factory.invalid";
+    # the App's bot, from `gh api users/<app-slug>%5Bbot%5D`
+    GIT_AUTHOR_NAME = "<app-slug>[bot]";
+    GIT_AUTHOR_EMAIL = "<bot-user-id>+<app-slug>[bot]@users.noreply.github.com";
+    GIT_COMMITTER_NAME = "<app-slug>[bot]";
+    GIT_COMMITTER_EMAIL = "<bot-user-id>+<app-slug>[bot]@users.noreply.github.com";
   };
   sandbox = harness.claude-code.sandbox // {
     image = "localhost/bright-dev:latest";
     allow = github.allow ++ [ "pypi.org" "files.pythonhosted.org" "registry.npmjs.org" ];
-    credentials = let token = "{BRIGHT_DEV_GH_TOKEN}"; in {
-      "api.github.com".headers.Authorization = "token ${token}";
-      "uploads.github.com".headers.Authorization = "token ${token}";
-      "github.com".basic = { username = "x-access-token"; password = token; };
+    credentials = github.credentials // {
+      "uploads.github.com".headers.Authorization = "token {GH_TOKEN}";
     };
     options = [ "--memory=8g" "--pids-limit=4096" ];
   };
 };
 ```
+
+The token lasts an hour and is read when the agent starts, as for loops (see
+[Not yet](../../sandboxes/README.md#not-yet)): a session that runs longer loses GitHub access.
 
 The agent works unattended, so run it in a permission mode that doesn't prompt, as for the
 [loops](../../README.md#loops): the sandbox is its boundary. Otherwise every command it runs

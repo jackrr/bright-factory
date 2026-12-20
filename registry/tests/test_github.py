@@ -2,6 +2,7 @@ import hashlib
 import hmac
 import json
 from datetime import timedelta
+from types import SimpleNamespace
 
 import httpx
 import jwt
@@ -11,7 +12,7 @@ from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
 from fastapi.testclient import TestClient
 
-from bright_registry.github import GitHub
+from bright_registry.github import GitHub, with_repo_tokens
 from bright_registry.loops import Loop, Trigger
 from bright_registry.main import create_app
 from bright_registry.store import Store, now
@@ -94,6 +95,9 @@ class FakeGitHub:
             return httpx.Response(
                 201, json={"token": "inst-token", "expires_at": ts(timedelta(hours=1))}
             )
+        if path == "/repos/o/r/installation":
+            jwt.decode(auth, KEY.public_key(), algorithms=["RS256"])
+            return httpx.Response(200, json={"id": 9})
         assert auth == "inst-token"
         if path == "/installation/repositories":
             if request.url.params.get("page") == "2":
@@ -218,6 +222,19 @@ async def test_session_env_is_a_token_for_the_events_repo(github, api):
     await github.poll(polled.append)
     assert await github.session_env(polled[0]) == {"GH_TOKEN": "inst-token"}
     assert api.token_requests[-1] == {"repositories": ["r"]}
+
+
+async def test_a_harness_repo_gives_its_sessions_a_token_for_it(github, api):
+    async def loop_env(session):
+        return {"GH_TOKEN": "loop-token"} if session.origin == "loop" else {}
+
+    env = with_repo_tokens(loop_env, github, {"dev": "o/r"})
+
+    dev = SimpleNamespace(harness="dev", origin="agent")
+    assert await env(dev) == {"GH_TOKEN": "inst-token"}
+    assert api.token_requests[-1] == {"repositories": ["r"]}
+    assert await env(SimpleNamespace(harness="other", origin="agent")) == {}
+    assert await env(SimpleNamespace(harness="dev", origin="loop")) == {"GH_TOKEN": "loop-token"}
 
 
 def signed(body: bytes, secret=SECRET) -> str:

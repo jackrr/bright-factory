@@ -42,6 +42,8 @@ class Config:
     tracing: TracingConfig | None = None
     web_url: str | None = None
     web_root: Path | None = None
+    github_repos: dict[str, str] = field(default_factory=dict)
+    """The repository each harness entry's sessions get a GitHub App token for."""
 
 
 def load(env: dict[str, str] = os.environ) -> Config:
@@ -62,6 +64,8 @@ def load(env: dict[str, str] = os.environ) -> Config:
     models = ["sonnet", "opus"]  # optional
     model_env = "ANTHROPIC_MODEL"  # the variable that names each entry's model; this is the default
     instructions = "..."  # given to this harness's agents after the top-level instructions
+    github_repo = "owner/name"  # its sessions get GH_TOKEN, the [github] App's token for
+                                # this repository, as loop sessions do for their event's
 
     [harness.claude-code.sandbox]  # required: each session's agent runs in a podman
                                    # container of its own; see sandboxes/README.md
@@ -134,6 +138,7 @@ def load(env: dict[str, str] = os.environ) -> Config:
         for name, m in raw.get("mcp", {}).items()
     ]
     harnesses: dict[str, AcpHarness] = {}
+    github_repos: dict[str, str] = {}
     podman = None
     for name, h in raw.get("harness", {}).items():
         if "sandbox" not in h:
@@ -156,6 +161,10 @@ def load(env: dict[str, str] = os.environ) -> Config:
                 )
                 or None,
             )
+            if "github_repo" in h:
+                if "github" not in raw:
+                    raise ValueError(f"harness {name!r} has a github_repo but there is no [github]")
+                github_repos[entry] = h["github_repo"]
     default = raw.get("default_harness", next(iter(harnesses), None))
     if default is not None and default not in harnesses:
         raise ValueError(f"default_harness {default!r} is not a configured harness")
@@ -169,6 +178,7 @@ def load(env: dict[str, str] = os.environ) -> Config:
         tracing=TracingConfig(**raw["tracing"]) if "tracing" in raw else None,
         web_url=raw.get("web_url"),
         web_root=Path(raw["web_root"]) if "web_root" in raw else None,
+        github_repos=github_repos,
     )
 
 
