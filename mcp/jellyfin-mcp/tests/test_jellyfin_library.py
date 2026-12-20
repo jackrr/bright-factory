@@ -45,6 +45,8 @@ class FakeJellyfin:
         if handler is None:
             return httpx.Response(404, text="not found")
         body = handler(request)
+        if isinstance(body, httpx.Response):
+            return body
         return httpx.Response(204) if body is None else httpx.Response(200, json=body)
 
     def sent(self, method: str, path: str) -> list[httpx.Request]:
@@ -281,6 +283,25 @@ def test_get_album_refuses_other_items():
 
     with pytest.raises(JellyfinError, match="t-1 is a Audio, not an album"):
         library.get_album("t-1")
+
+
+def test_item_falls_back_to_the_api_key_when_the_user_cant_see_it():
+    def get(request):
+        if "userId" in request.url.params:
+            return httpx.Response(404, text="not found")
+        return album("a-2", "Ha Ha Sound", "/srv/music/sam/HHS")
+
+    library, fake = connect({("GET", "/Items/a-2"): get})
+
+    assert library.item("a-2")["Path"] == "/srv/music/sam/HHS"
+    assert [("userId" in r.url.params) for r in fake.sent("GET", "/Items/a-2")] == [True, False]
+
+
+def test_a_missing_item_is_still_reported():
+    library, _ = connect({})
+
+    with pytest.raises(JellyfinError, match="no Jellyfin item a-9: Jellyfin answered 404"):
+        library.item("a-9")
 
 
 def playlist_routes(entries: list[dict]) -> dict:

@@ -254,9 +254,16 @@ class MusicLibrary:
 
     def item(self, item_id: str) -> dict:
         try:
-            return self.client.get(f"/Items/{item_id}", userId=self.user_id)
+            try:
+                return self.client.get(f"/Items/{item_id}", userId=self.user_id)
+            except JellyfinError as e:
+                # Jellyfin hides items in libraries the user can't open, e.g. the friend's;
+                # the API key alone can still read them.
+                if e.status != 404:
+                    raise
+                return self.client.get(f"/Items/{item_id}")
         except JellyfinError as e:
-            raise JellyfinError(f"no Jellyfin item {item_id}: {e}") from e
+            raise JellyfinError(f"no Jellyfin item {item_id}: {e}", e.status) from e
 
     def album(self, item: dict, owner: Owner | None, track_plays: list[dict]) -> dict:
         user_data = _user_data(item)
