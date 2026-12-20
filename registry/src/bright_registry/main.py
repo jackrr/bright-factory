@@ -62,6 +62,10 @@ def create_app(
         app.state.loops = loops = Loops(reg, loop_sources)
         if registry is None:
             loops.seed(cfg.loops)
+            if github and cfg.github_repos:
+                reg.session_env = github_source.with_repo_tokens(
+                    reg.session_env, github, cfg.github_repos
+                )
         reg.resume()
         loops.start()
         try:
