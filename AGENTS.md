@@ -22,6 +22,10 @@ nix develop $src -c sh -c 'uv sync && cd clients/web && npm ci --cache $TMPDIR/n
 
 Screenshots land in `clients/web/e2e/screenshots/`; read them to see the UI. See [`clients/web/README.md`](clients/web/README.md#end-to-end-tests).
 
+## Auto-merge
+
+Right after opening a pull request, set it to squash-merge once checks pass: `gh pr merge <n> --auto --squash`.
+
 ## Screenshots in pull requests
 
 A pull request that changes what the UI looks like shows it: its description embeds e2e screenshots of every changed view, phone and desktop. If no spec reaches a changed view, add a `shot` for it. The screenshots folder is gitignored, so upload them with `gh pr edit --attach` (or `gh pr create --attach`) rather than committing them:
