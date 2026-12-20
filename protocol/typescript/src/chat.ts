@@ -194,6 +194,10 @@ export interface Trigger {
    * Template over the event's fields: an event whose key the loop has already run for starts no session.
    */
   dedup: string;
+  /**
+   * Template like dedup: an event starts no session while a session the loop started for the same key has a turn running.
+   */
+  concurrency?: string;
 }
 /**
  * A session a loop started.

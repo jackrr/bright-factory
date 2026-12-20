@@ -72,6 +72,12 @@ class Trigger(BaseModel):
             description="Template over the event's fields: an event whose key the loop has already run for starts no session."
         ),
     ]
+    concurrency: Annotated[
+        str | None,
+        Field(
+            description='Template like dedup: an event starts no session while a session the loop started for the same key has a turn running.'
+        ),
+    ] = None
 
 
 class ReadRequest(BaseModel):

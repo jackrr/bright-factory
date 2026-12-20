@@ -154,6 +154,10 @@
         "dedup": {
           "type": "string",
           "description": "Template over the event's fields: an event whose key the loop has already run for starts no session."
+        },
+        "concurrency": {
+          "type": "string",
+          "description": "Template like dedup: an event starts no session while a session the loop started for the same key has a turn running."
         }
       }
     },

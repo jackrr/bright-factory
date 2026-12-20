@@ -50,6 +50,9 @@
                   <span class="meta"><code>{field}</code> ~ <code>{pattern}</code></span>
                 {/each}
                 <span class="meta">once per <code>{t.dedup}</code></span>
+                {#if t.concurrency}
+                  <span class="meta">one at a time per <code>{t.concurrency}</code></span>
+                {/if}
               </li>
             {/each}
           </ul>
