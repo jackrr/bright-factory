@@ -33,6 +33,21 @@ class Bus:
             self._queues.discard(q)
 
 
+def describe(event: BusEvent) -> str:
+    """One line for the log, to time an event from the agent to each stream."""
+    match event:
+        case ToolCallEvent():
+            return f"tool-call {event.tool_call_id} {event.status or '-'}"
+        case TextDeltaEvent():
+            return f"text-delta {len(event.text)} chars"
+        case MessageEvent():
+            return f"message seq {event.seq} from {event.message.role}"
+        case SessionEvent():
+            return f"session {event.session.id} {event.session.status}"
+        case _:
+            return event.type
+
+
 async def _iterate(q: asyncio.Queue[BusEvent]) -> AsyncIterator[BusEvent]:
     while True:
         yield await q.get()
