@@ -174,7 +174,7 @@ services.bright-registry = {
 
 Webhooks need `/github/webhook` reachable from GitHub; without that (or without a secret), polling alone runs the loops, up to `poll_interval` late.
 
-The App also gives sessions outside loops a token: a harness with `github_repo = "<owner>/<name>"` gets `GH_TOKEN` for that repository in each of its sessions, as the [dev agent](agents/dev/README.md) does.
+The App also gives sessions outside loops a token: a harness with `github_repo = "<owner>/<name>"` gets `GH_TOKEN` for that repository in each of its sessions. A harness can instead have a GitHub App of its own, `github = { app_id = ...; repo = "<owner>/<name>"; }`, with its key in the credential `github-<harness>-app-key`, as the [dev agent](agents/dev/README.md) does.
 
 [`agents/code-review.toml`](agents/code-review.toml) is the code review loop: it reviews a pull request when it opens or leaves draft, and again on a `/review` comment, for the repository's owner, members and collaborators only. A `/review` that comes while a review of the same pull request is running is dropped, so a pull request opened and `/review`ed before the registry hears of either gets one review. It first reacts 👀 to the `/review` comment, or to the pull request when it opens. The bot then posts one review: inline comments on high-confidence, high-risk issues only, an approval when it finds none and can stand behind the change, or nothing. Seed it with `services.bright-registry.settings.loop.code-review = builtins.fromTOML (builtins.readFile "${bright-factory}/agents/code-review.toml");`; the config key names the loop.
 

@@ -28,17 +28,31 @@ It is tagged `localhost/bright-dev:latest`.
 
 ### 2. GitHub App
 
-The dev agent acts as the [loops](../../README.md#loops)' GitHub App: the harness's
-`github_repo` gives each of its sessions a `GH_TOKEN` minted by the App for that repository, as
-a loop session gets one for its event's. Raise the App's repository permission Contents to read
-and write, so it can push branches and set auto-merge, and accept the new permission on its
-installation. To let it change `.github/workflows/`, also give it Workflows: read and write.
+The dev agent acts as a GitHub App of its own, not the [loops](../../README.md#loops)', so the
+code review loop's App can review and approve its pull requests. Create one with repository
+permissions Contents: read and write, Pull requests: read and write and Metadata: read (and
+Workflows: read and write to let it change `.github/workflows/`), with its webhook off. Install it
+on the repository only, and generate a private key. The harness's `github` gives each of its
+sessions a `GH_TOKEN` minted by this App for the repository; pass the key to the registry as the
+credential `github-<harness>-app-key`:
 
-Its pull requests are the bot's, so:
+```nix
+systemd.services.bright-registry.serviceConfig.LoadCredential = [
+  "github-dev-app-key:/run/secrets/github-dev-app.pem"
+];
+```
 
-- GitHub doesn't let the App approve its own pull requests: Jack approves them.
-- The code review loop's triggers match only owners, members and collaborators, and the bot is
-  none of these: it doesn't review them unless someone comments `/review`.
+Its pull requests are its bot's, and the code review loop's triggers match only owners, members
+and collaborators. Add triggers for the bot to the loop:
+
+```nix
+{ event = "pull_request.opened"; match = { author = "^<app-slug>\\[bot\\]$"; draft = "^false$"; }; dedup = "{repo}#{number}"; }
+{ event = "issue_comment.created"; match = { author = "^<app-slug>\\[bot\\]$"; body = "^/review\\b"; }; }
+```
+
+The agent comments `/review` after it pushes to an open pull request. With the branch ruleset's
+"Dismiss stale pull request approvals when new commits are pushed" on, that review's approval is
+what lets the new commits merge.
 
 ### 3. Harness
 
@@ -48,7 +62,7 @@ Like `claude-code`, with its own image, the App's token and package registries:
 harness.dev = {
   command = "claude-agent-acp";
   instructions = builtins.readFile "${bright-factory}/agents/dev/dev.md";
-  github_repo = "jackrr/bright-factory";
+  github = { app_id = <app-id>; repo = "jackrr/bright-factory"; };
   env = harness.claude-code.env // {
     # the App's bot, from `gh api users/<app-slug>%5Bbot%5D`
     GIT_AUTHOR_NAME = "<app-slug>[bot]";

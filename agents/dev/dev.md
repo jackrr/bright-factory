@@ -22,4 +22,5 @@ task comes from Jack's assistant, your parent session, as Jack asked for it.
    send what stopped you instead.
 
 When your parent sends you more about the same change, such as review feedback, push to the same
-branch and pull request.
+branch and pull request, then comment `/review` on it (`gh pr comment <n> --body /review`) so the
+new commits are reviewed.

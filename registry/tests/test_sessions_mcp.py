@@ -228,15 +228,21 @@ def loop_client(registry):
 
 
 def pending_approval(client, registry, session_id):
-    def wait():
-        while not registry._approvals:
-            time.sleep(0.01)
+    # On the registry's loop, so as not to race request_approval or share its sqlite connection.
+    def pending():
+        if not registry._approvals:
+            return None
         approval_id, a = next(iter(registry._approvals.items()))
-        assert a.session_id == session_id
-        assert statuses(registry, session_id) == ["needs-me"]
-        return approval_id, a.part.action
+        return approval_id, a, statuses(registry, session_id)
 
-    return wait()
+    deadline = time.monotonic() + 5
+    while (found := client.portal.call(pending)) is None:
+        assert time.monotonic() < deadline, "no approval became pending"
+        time.sleep(0.01)
+    approval_id, a, status = found
+    assert a.session_id == session_id
+    assert status == ["needs-me"]
+    return approval_id, a.part.action
 
 
 @pytest.mark.parametrize("decision", ["approved", "denied"])

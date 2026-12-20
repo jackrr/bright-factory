@@ -251,15 +251,15 @@ async def webhook(request: Request) -> Response:
 SessionEnv = Callable[[Session], Awaitable[Mapping[str, str]]]
 
 
-def with_repo_tokens(env: SessionEnv, github: GitHub, repos: Mapping[str, str]) -> SessionEnv:
-    """env, plus GH_TOKEN for the repository its harness names in repos, unless env
-    already has one, e.g. a loop's for its event."""
+def with_repo_tokens(env: SessionEnv, repos: Mapping[str, tuple[GitHub, str]]) -> SessionEnv:
+    """env, plus GH_TOKEN from the App for the repository its harness names in repos,
+    unless env already has one, e.g. a loop's for its event."""
 
     async def session_env(session: Session) -> Mapping[str, str]:
         base = await env(session)
-        repo = repos.get(session.harness)
-        if repo is None or "GH_TOKEN" in base:
+        if session.harness not in repos or "GH_TOKEN" in base:
             return base
+        github, repo = repos[session.harness]
         return {**base, **await github.repo_env(repo)}
 
     return session_env

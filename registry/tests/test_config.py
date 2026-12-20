@@ -98,7 +98,39 @@ github_repo = "o/r"
 sandbox = { image = "i" }
 """,
     )
-    assert cfg.github_repos == {"dev-opus": "o/r"}
+    assert cfg.github_repos == {"dev-opus": config.RepoToken("o/r")}
+
+
+def test_a_harness_app_of_its_own(tmp_path):
+    (tmp_path / "creds").mkdir()
+    (tmp_path / "creds" / "github-dev-app-key").write_text("PEM\n")
+    path = tmp_path / "registry.toml"
+    path.write_text(
+        """
+[harness.dev]
+command = "claude-agent-acp"
+sandbox = { image = "i" }
+github = { app_id = 7, repo = "o/r" }
+"""
+    )
+    cfg = config.load(
+        {
+            "BRIGHT_REGISTRY_CONFIG": str(path),
+            "STATE_DIRECTORY": str(tmp_path),
+            "CREDENTIALS_DIRECTORY": str(tmp_path / "creds"),
+        }
+    )
+    assert cfg.github is None
+    assert cfg.github_repos == {"dev": config.RepoToken("o/r", config.GitHubConfig(7, "PEM"))}
+
+
+def test_a_harness_cannot_have_both_github_repo_and_an_app(tmp_path):
+    with pytest.raises(ValueError, match="both"):
+        load(
+            tmp_path,
+            '[github]\napp_id = 1\n[harness.dev]\ncommand = "c"\ngithub_repo = "o/r"\n'
+            'sandbox = { image = "i" }\ngithub = { app_id = 7, repo = "o/r" }\n',
+        )
 
 
 def test_github_repo_needs_the_app(tmp_path):

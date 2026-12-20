@@ -34,6 +34,7 @@ def create_app(
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         store = ntfy = notifier = tracer_provider = github = None
+        apps: dict[int, GitHub] = {}
         reg = registry
         loop_sources = dict(sources or {})
         if reg is None:
@@ -62,10 +63,18 @@ def create_app(
         app.state.loops = loops = Loops(reg, loop_sources)
         if registry is None:
             loops.seed(cfg.loops)
-            if github and cfg.github_repos:
-                reg.session_env = github_source.with_repo_tokens(
-                    reg.session_env, github, cfg.github_repos
-                )
+            if github:
+                apps[github.app_id] = github
+            repos = {}
+            for entry, token in cfg.github_repos.items():
+                app = token.app or cfg.github
+                if app.app_id not in apps:
+                    if app.private_key is None:
+                        raise ValueError(f"harness {entry!r}'s GitHub App needs private_key_file")
+                    apps[app.app_id] = GitHub(app.app_id, app.private_key, store)
+                repos[entry] = (apps[app.app_id], token.repo)
+            if repos:
+                reg.session_env = github_source.with_repo_tokens(reg.session_env, repos)
         reg.resume()
         loops.start()
         try:
@@ -73,8 +82,8 @@ def create_app(
                 yield
         finally:
             await loops.aclose()
-            if github:
-                await github.aclose()
+            for app in apps.values():
+                await app.aclose()
             await reg.shutdown()
             if notifier:
                 await notifier.aclose()
