@@ -10,6 +10,7 @@ from bright_registry.harness import message_text
 from bright_registry.loops import Loop
 from bright_registry.main import create_app
 from bright_registry.registry import ME
+from bright_registry.skills import Skill
 
 
 def rpc(client, token, method, params=None):
@@ -66,6 +67,7 @@ def test_needs_a_session_token(client, registry):
         "list_loops",
         "save_loop",
         "delete_loop",
+        "load_skill",
     }
 
 
@@ -211,6 +213,19 @@ def test_share_link_posts_a_link_in_the_callers_conversation(client, registry):
         "title": "Rainy day",
         "kind": "jellyfin-playlist",
     }
+
+
+def test_load_skill_gives_the_body_of_one_of_the_callers_harness_skills(client, registry):
+    registry.skills = {"fake": {"inbox": Skill("inbox", "The inbox.", "File it in Linear.")}}
+    _, token = agent_session(client, registry)
+    other = registry.create_session(ME, harness="other")
+    other_token = client.portal.call(registry.issue_token, other.id)
+
+    assert call(client, token, "load_skill", name="inbox")["content"][0]["text"] == (
+        "File it in Linear."
+    )
+    assert "no skill 'nope'; yours are: inbox" in error(client, token, "load_skill", name="nope")
+    assert "yours are: none" in error(client, other_token, "load_skill", name="inbox")
 
 
 LOOP = {

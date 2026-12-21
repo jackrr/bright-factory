@@ -138,6 +138,16 @@ def create(
             loops().delete(name)
             return f"deleted loop {name}"
 
+    @server.tool()
+    async def load_skill(name: str, ctx: Context) -> str:
+        """The instructions of one of your skills, by name."""
+        with _tool_errors():
+            reg = registry()
+            skills = reg.skills.get(reg.session(_caller(ctx)).harness, {})
+            if name not in skills:
+                raise NotFound(f"no skill {name!r}; yours are: {', '.join(skills) or 'none'}")
+            return skills[name].body
+
     server.streamable_http_app(
         streamable_http_path=PATH,
         stateless_http=True,

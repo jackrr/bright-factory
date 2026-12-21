@@ -1,6 +1,8 @@
+from pathlib import Path
+
 import pytest
 
-from bright_registry import config
+from bright_registry import config, skills
 from bright_registry.sandbox import McpServer
 
 
@@ -82,6 +84,65 @@ sandbox = { image = "i" }
 
     assert cfg.harnesses["dev"].instructions == "Recall first.\n\nOpen a pull request."
     assert cfg.harnesses["other"].instructions == "Recall first."
+
+
+def skill(root, name, description="Does a thing."):
+    (root / name).mkdir(parents=True)
+    (root / name / "SKILL.md").write_text(
+        f"---\nname: {name}\ndescription: {description}\n---\n\n# {name}\n\nDo it.\n"
+    )
+    return root
+
+
+def test_skills_are_listed_after_the_instructions_and_kept_per_entry(tmp_path):
+    shared = skill(tmp_path / "shared", "inbox", "The listening inbox.")
+    own = skill(tmp_path / "own", "review", "Reviewing a pull request.")
+    cfg = load(
+        tmp_path,
+        f"""
+sessions_mcp_url = "http://127.0.0.1:8100/mcp"
+instructions = "Recall first."
+skills = ["{shared}"]
+
+[harness.dev]
+command = "claude-agent-acp"
+instructions = "Open a pull request."
+skills = ["{own}"]
+models = ["sonnet"]
+sandbox = {{ image = "i" }}
+
+[harness.other]
+command = "other-acp"
+sandbox = {{ image = "i" }}
+""",
+    )
+
+    assert cfg.harnesses["dev-sonnet"].instructions == (
+        "Recall first.\n\nOpen a pull request.\n\n# Skills\n\n"
+        "Before acting on a request one of these skills covers, call `load_skill` with its name "
+        "and follow what it returns.\n\n"
+        "- inbox: The listening inbox.\n- review: Reviewing a pull request."
+    )
+    assert cfg.skills["dev-sonnet"]["review"].body == "# review\n\nDo it."
+    assert list(cfg.skills["other"]) == ["inbox"]
+
+
+def test_skills_need_the_sessions_mcp_server(tmp_path):
+    shared = skill(tmp_path / "shared", "inbox")
+    with pytest.raises(ValueError, match="no sessions MCP server"):
+        load(tmp_path, f'skills = ["{shared}"]\n' + HARNESSES)
+
+
+def test_a_skill_is_named_after_its_directory(tmp_path):
+    root = skill(tmp_path / "s", "inbox")
+    (root / "inbox" / "SKILL.md").write_text("---\nname: other\ndescription: d\n---\nbody")
+    with pytest.raises(ValueError, match="name must be its directory's"):
+        load(tmp_path, f'sessions_mcp_url = "u"\nskills = ["{root}"]\n' + HARNESSES)
+
+
+def test_the_repos_skills_load():
+    root = Path(__file__).parents[2] / "agents" / "assistant" / "skills"
+    assert "listening-inbox" in skills.load([root])
 
 
 def test_github_repo_per_harness_entry(tmp_path):

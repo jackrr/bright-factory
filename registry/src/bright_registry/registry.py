@@ -25,6 +25,7 @@ from opentelemetry.trace import Link
 from bright_registry import tracing
 from bright_registry.bus import Bus
 from bright_registry.harness import Harness, Turn, message_text, no_env
+from bright_registry.skills import Skill
 from bright_registry.store import Event, Question, Store, now
 
 log = logging.getLogger(__name__)
@@ -79,6 +80,8 @@ class Registry:
         self._halted: set[str] = set()
         self.session_env: Callable[[Session], Awaitable[Mapping[str, str]]] = no_env
         """Variables for a session's agent process beyond its harness's own."""
+        self.skills: Mapping[str, Mapping[str, Skill]] = {}
+        """Each harness's skills, by name."""
 
     def resume(self) -> None:
         """Wakes every session with mail left over from a previous run."""

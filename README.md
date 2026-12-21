@@ -8,7 +8,7 @@ One repo for the Bright Factory orchestrator, its protocol, agents, tools and cl
 | --- | --- |
 | `protocol/` | The contract: chat API, message parts, sessions-tool schemas. JSON Schema in `protocol/schemas/` is the source of truth; Python and TypeScript types are generated from it. |
 | `registry/` | Sessions, mailboxes, routing, ACP client, sessions MCP server, chat API server and notifier. One deployable; the chat API is the registry's client-facing side, kept as its own module. |
-| `agents/assistant/` | The assistant's prompt, for an ACP harness (opencode) to run, and the Deep Agents spike's findings. |
+| `agents/assistant/` | The assistant's prompt and skills, for an ACP harness (opencode) to run, and the Deep Agents spike's findings. |
 | `agents/dev/` | The dev agent, which turns a request to the assistant into a pull request on this repo: its prompt and setup. |
 | `agents/memory.md` | The instructions every agent session opens with: the memory write policy for the Graphiti MCP server, how to handle tool failures, and how to reply. |
 | `agents/code-review.toml` | The code review loop, as data: see [Loops](#loops). |
@@ -192,3 +192,11 @@ services.bright-registry.settings = {
 ```
 
 `instructions` are sent as the first block of the first prompt of each agent session, before any replayed transcript; a session resumed with `session/load` already has them. A harness's own `instructions` (`harness.<name>.instructions`) follow them, e.g. the [dev agent](agents/dev/README.md)'s.
+
+### Skills
+
+The registry gives agents skills itself, so they work the same whatever agent a harness runs. `skills` (top-level, for every harness) and `harness.<name>.skills` list directories of skills, one per `<name>/SKILL.md` in the [Agent Skills](https://agentskills.io) format: frontmatter with a `name`, which must be the directory's, and a `description`, then the body. After the instructions, each agent session is told its skills' names and descriptions; it reads a skill's body with the sessions tool `load_skill`, so a harness with skills needs the sessions MCP server. The assistant's skills are in [`agents/assistant/skills/`](agents/assistant/skills/):
+
+```nix
+services.bright-registry.settings.harness.assistant.skills = [ "${bright-factory}/agents/assistant/skills" ];
+```

@@ -3,6 +3,8 @@ import tomllib
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from bright_registry import skills
+from bright_registry.skills import Skill
 from bright_registry.acp import AcpHarness
 from bright_registry.egress import CA, Upstream
 from bright_registry.loops import Loop
@@ -51,6 +53,8 @@ class Config:
     web_root: Path | None = None
     github_repos: dict[str, RepoToken] = field(default_factory=dict)
     """The repository, and App, each harness entry's sessions get a GitHub App token for."""
+    skills: dict[str, dict[str, Skill]] = field(default_factory=dict)
+    """Each harness entry's skills, by name."""
 
 
 def load(env: dict[str, str] = os.environ) -> Config:
@@ -71,6 +75,7 @@ def load(env: dict[str, str] = os.environ) -> Config:
     models = ["sonnet", "opus"]  # optional
     model_env = "ANTHROPIC_MODEL"  # the variable that names each entry's model; this is the default
     instructions = "..."  # given to this harness's agents after the top-level instructions
+    skills = ["/path/to/skills"]  # this harness's agents' skills, after the top-level ones
     github_repo = "owner/name"  # its sessions get GH_TOKEN, the [github] App's token for
                                 # this repository, as loop sessions do for their event's
 
@@ -131,6 +136,9 @@ def load(env: dict[str, str] = os.environ) -> Config:
     triggers = [{ event = "pull_request.opened" }]
 
     instructions = "..."  # given to every harness's agents at the start of each agent session
+    skills = ["/path/to/skills"]  # every harness's agents' skills: directories of <name>/SKILL.md;
+                                  # agents are told their names and descriptions after the
+                                  # instructions, and load one with the sessions tool load_skill
 
     [mcp.movies]  # HTTP MCP servers given to every harness's agents, through their
                   # proxy, which sets each request's traceparent to the agent's tool call
@@ -152,11 +160,18 @@ def load(env: dict[str, str] = os.environ) -> Config:
     ]
     harnesses: dict[str, AcpHarness] = {}
     github_repos: dict[str, RepoToken] = {}
+    harness_skills: dict[str, dict[str, Skill]] = {}
     podman = None
     for name, h in raw.get("harness", {}).items():
         if "sandbox" not in h:
             raise ValueError(f"harness {name!r} has no sandbox; every agent runs sandboxed")
         repo_token = _repo_token(name, h, "github" in raw, env)
+        found = skills.load([*raw.get("skills", []), *h.get("skills", [])])
+        if found and not h.get("sessions_mcp_url", mcp_url):
+            raise ValueError(f"harness {name!r} has skills but no sessions MCP server to load them")
+        instructions = "\n\n".join(
+            i for i in (raw.get("instructions"), h.get("instructions"), skills.index(found)) if i
+        )
         podman = podman or _podman(raw.get("sandbox", {}), env, state_dir)
         for model in h.get("models") or [None]:
             entry = f"{name}-{model}" if model else name
@@ -170,11 +185,10 @@ def load(env: dict[str, str] = os.environ) -> Config:
                 env={**h.get("env", {}), **model_env},
                 sessions_mcp_url=h.get("sessions_mcp_url", mcp_url),
                 mcp_servers=mcp_servers,
-                instructions="\n\n".join(
-                    i for i in (raw.get("instructions"), h.get("instructions")) if i
-                )
-                or None,
+                instructions=instructions or None,
             )
+            if found:
+                harness_skills[entry] = found
             if repo_token:
                 github_repos[entry] = repo_token
     default = raw.get("default_harness", next(iter(harnesses), None))
@@ -191,6 +205,7 @@ def load(env: dict[str, str] = os.environ) -> Config:
         web_url=raw.get("web_url"),
         web_root=Path(raw["web_root"]) if "web_root" in raw else None,
         github_repos=github_repos,
+        skills=harness_skills,
     )
 
 
