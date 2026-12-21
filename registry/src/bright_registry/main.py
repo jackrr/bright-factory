@@ -44,6 +44,7 @@ def create_app(
                 app.state.trace_ui_url = cfg.tracing.ui_url
             store = Store(cfg.db)
             reg = Registry(store, cfg.harnesses, cfg.default_harness)
+            reg.skills = cfg.skills
             if cfg.ntfy:
                 ntfy = Ntfy(cfg.ntfy.url, cfg.ntfy.token, cfg.web_url)
                 notifier = Notifier(reg, ntfy)
