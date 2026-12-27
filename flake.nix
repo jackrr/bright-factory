@@ -102,7 +102,7 @@
 
         module =
           let
-            osConfig = nixpkgs.lib.nixosSystem {
+            osConfig = (nixpkgs.lib.nixosSystem {
               inherit system;
               modules = [
                 self.nixosModules.default
@@ -121,7 +121,7 @@
                   system.stateVersion = "25.11";
                 }
               ];
-            };
+            }).config;
             userUnits = osConfig.systemd.user.units;
           in
           pkgs.linkFarm "module" {
