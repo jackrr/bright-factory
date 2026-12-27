@@ -244,6 +244,12 @@ class Loop(BaseModel):
         ),
     ] = None
     enabled: bool
+    rerun_when_archived: Annotated[
+        bool,
+        Field(
+            description='Archiving a session the loop started frees its dedup key, so the next event for it starts another session.'
+        ),
+    ]
     seeded: Annotated[
         bool,
         Field(

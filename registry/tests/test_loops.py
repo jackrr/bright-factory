@@ -102,6 +102,24 @@ async def test_dedup_key_runs_a_loop_once_per_key(loops):
     assert len(loops.handle(event(type="comment", id="c2", body="/review please"))) == 1
 
 
+async def test_an_archived_session_still_counts_as_run(loops):
+    (first,) = loops.handle(event(draft="false"))
+    loops.registry.archive(first.id)
+    assert loops.handle(event(id="b", draft="false")) == []
+
+
+async def test_rerun_when_archived_runs_an_archived_key_again(loops):
+    loops.save(REVIEW.model_copy(update={"rerun_when_archived": True}))
+    (first,) = loops.handle(event(draft="false"))
+    assert loops.handle(event(id="b", draft="false")) == []
+
+    loops.registry.archive(first.id)
+    (second,) = loops.handle(event(id="b", draft="false"))
+    assert second.id != first.id
+    assert loops.store.loop_of(second.id) == ("review", "o/r#7")
+    assert loops.handle(event(id="c", draft="false")) == []
+
+
 async def test_concurrency_key_runs_one_open_session_at_a_time(loops):
     loops.save(
         REVIEW.model_copy(
@@ -261,6 +279,7 @@ async def test_dev_linear_loop_starts_a_dev_session_per_issue():
     loops.save(loop)
 
     assert loop.harness == "dev" and loop.max_concurrent == 2
+    assert loop.rerun_when_archived
     fields = {
         "type": "issue.eligible",
         "id": "JAC-7",
@@ -272,6 +291,12 @@ async def test_dev_linear_loop_starts_a_dev_session_per_issue():
     eligible = SourceEvent("linear", now(), fields)
     (s,) = loops.handle(eligible)
     assert s.harness == "dev"
+    assert loops.handle(eligible) == []
+    await registry.idle()
+
+    registry.archive(s.id)
+    (again,) = loops.handle(eligible)
+    assert again.id != s.id
     assert loops.handle(eligible) == []
     await registry.idle()
     await loops.sources["linear"].aclose()

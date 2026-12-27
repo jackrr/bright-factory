@@ -111,7 +111,7 @@
       "description": "On each event from its source that one of its triggers matches, starts a top-level session with origin loop.",
       "type": "object",
       "additionalProperties": false,
-      "required": ["name", "source", "triggers", "prompt", "harness", "model", "enabled", "seeded", "runs"],
+      "required": ["name", "source", "triggers", "prompt", "harness", "model", "enabled", "rerun_when_archived", "seeded", "runs"],
       "properties": {
         "name": { "type": "string" },
         "source": {
@@ -137,6 +137,10 @@
           "description": "At most this many sessions the loop started may run a turn at once; null means no cap."
         },
         "enabled": { "type": "boolean" },
+        "rerun_when_archived": {
+          "type": "boolean",
+          "description": "Archiving a session the loop started frees its dedup key, so the next event for it starts another session."
+        },
         "seeded": {
           "type": "boolean",
           "description": "Set in the registry config, which alone can change or delete it."

@@ -179,6 +179,10 @@ export interface Loop {
   max_concurrent?: number | null;
   enabled: boolean;
   /**
+   * Archiving a session the loop started frees its dedup key, so the next event for it starts another session.
+   */
+  rerun_when_archived: boolean;
+  /**
    * Set in the registry config, which alone can change or delete it.
    */
   seeded: boolean;

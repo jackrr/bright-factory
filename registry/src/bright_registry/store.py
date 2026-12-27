@@ -406,13 +406,13 @@ class Store:
     def delete_loop(self, name: str) -> bool:
         return self.db.execute("DELETE FROM loops WHERE name = ?", (name,)).rowcount > 0
 
-    def has_loop_run(self, loop: str, key: str) -> bool:
-        return (
-            self.db.execute(
-                "SELECT 1 FROM loop_runs WHERE loop = ? AND key = ?", (loop, key)
-            ).fetchone()
-            is not None
-        )
+    def has_loop_run(self, loop: str, key: str, rerun_when_archived: bool = False) -> bool:
+        """Whether the loop already ran for the key. With rerun_when_archived a run whose
+        session was archived no longer counts, so a later event runs it again."""
+        sql = "SELECT 1 FROM loop_runs WHERE loop = ? AND key = ?"
+        if rerun_when_archived:
+            sql += " AND session_id NOT IN (SELECT id FROM sessions WHERE archived)"
+        return self.db.execute(sql, (loop, key)).fetchone() is not None
 
     def loop_sessions(self, loop: str) -> list[str]:
         return [
@@ -434,9 +434,12 @@ class Store:
     def insert_loop_run(
         self, loop: str, key: str, session_id: str, event: str, concurrency: str | None = None
     ) -> None:
+        """Records the run, taking over the key a freed run left behind."""
         self.db.execute(
             "INSERT INTO loop_runs (loop, key, session_id, event, concurrency) "
-            "VALUES (?, ?, ?, ?, ?)",
+            "VALUES (?, ?, ?, ?, ?) ON CONFLICT (loop, key) DO UPDATE SET "
+            "session_id = excluded.session_id, event = excluded.event, "
+            "concurrency = excluded.concurrency",
             (loop, key, session_id, event, concurrency),
         )
 
