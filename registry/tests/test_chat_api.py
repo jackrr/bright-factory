@@ -426,6 +426,20 @@ def test_archive_leaves_a_conversation_out_of_the_inbox(client, registry):
     assert ids("/api/v1/inbox?archived=true") == []
 
 
+def test_a_finished_loop_session_leaves_the_inbox(client, registry):
+    done = on_loop(client, registry.create_session, ME, harness="fake", origin="loop")
+    failed = on_loop(client, registry.create_session, ME, harness="fake", origin="loop")
+    on_loop(client, registry.close, ME, done.id)
+    on_loop(client, registry.close, ME, failed.id, "failed")
+    idle(client, registry)
+
+    inbox = client.get("/api/v1/inbox").json()["conversations"]
+    assert [c["session"]["id"] for c in inbox] == [failed.id]
+    assert client.get(f"/api/v1/sessions/{done.id}").json()["archived"] is True
+    archived = client.get("/api/v1/inbox?archived=true").json()["conversations"]
+    assert [c["session"]["id"] for c in archived] == [done.id]
+
+
 def test_a_conversation_names_the_loop_that_started_it(client, registry):
     mine = client.post("/api/v1/sessions", json={}).json()["id"]
     run = on_loop(client, registry.create_session, ME, harness="fake", origin="loop")
