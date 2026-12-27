@@ -29,7 +29,8 @@ Send = Callable[[Push], Awaitable[None]]
 
 
 class Notifier:
-    """Pushes when a conversation's attention becomes needs-me, done or failed."""
+    """Pushes when a conversation's attention becomes needs-me or failed, or
+    done for a conversation I started."""
 
     def __init__(self, registry: Registry, send: Send):
         self.registry = registry
@@ -70,6 +71,8 @@ class Notifier:
         self._attention[root.id] = attention
         if before is None or before == attention or attention not in TITLES:
             return
+        if attention == "done" and root.origin.root != "me":
+            return
         last = self.registry.store.last_message([s.id for s in tree], "agent")
         push = Push(
             session_id=root.id,
@@ -92,30 +95,21 @@ def _shorten(text: str) -> str:
     return text if len(text) <= MAX_MESSAGE else text[: MAX_MESSAGE - 1] + "…"
 
 
-class Ntfy:
-    """Publishes pushes to an ntfy topic. With web_url, a push opens the
+class Telegram:
+    """Messages pushes to a Telegram chat. With web_url, a push links the
     conversation in the browser client at <web_url>/sessions/<id>."""
 
-    PRIORITY = {"needs-me": "high", "done": "default", "failed": "default"}
-    TAGS = {"needs-me": "bell", "done": "white_check_mark", "failed": "x"}
-
-    def __init__(self, url: str, token: str | None = None, web_url: str | None = None):
-        self.url = url
-        self.token = token
+    def __init__(self, bot_token: str, chat_id: str, web_url: str | None = None):
+        self.url = f"https://api.telegram.org/bot{bot_token}/sendMessage"
+        self.chat_id = chat_id
         self.web_url = web_url
         self.client = httpx.AsyncClient(timeout=10)
 
     async def __call__(self, push: Push) -> None:
-        headers = {
-            "Title": push.title,
-            "Priority": self.PRIORITY[push.attention],
-            "Tags": self.TAGS[push.attention],
-        }
+        text = f"{push.title}\n{push.message}"
         if self.web_url:
-            headers["Click"] = f"{self.web_url.rstrip('/')}/sessions/{push.session_id}"
-        if self.token:
-            headers["Authorization"] = f"Bearer {self.token}"
-        r = await self.client.post(self.url, content=push.message.encode(), headers=headers)
+            text += f"\n{self.web_url.rstrip('/')}/sessions/{push.session_id}"
+        r = await self.client.post(self.url, json={"chat_id": self.chat_id, "text": text})
         r.raise_for_status()
 
     async def aclose(self) -> None:

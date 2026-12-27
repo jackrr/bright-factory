@@ -133,11 +133,11 @@ in
       description = "Paths agents may write besides the state directory, e.g. a harness's cwd. The service runs as a dynamic user, so they must be writable by it.";
     };
 
-    ntfyTokenFile = lib.mkOption {
+    telegramBotTokenFile = lib.mkOption {
       type = lib.types.nullOr lib.types.str;
       default = null;
-      example = "/run/secrets/ntfy-token";
-      description = "Access token for the ntfy topic in settings.ntfy.url, passed to the service as a credential.";
+      example = "/run/secrets/telegram-bot-token";
+      description = "Telegram bot token for the chat in settings.telegram, passed to the service as a credential.";
     };
 
     githubAppKeyFile = lib.mkOption {
@@ -217,7 +217,7 @@ in
       serviceConfig = {
         ExecStart = "${cfg.package}/bin/bright-registry";
         LoadCredential =
-          lib.optional (cfg.ntfyTokenFile != null) "ntfy-token:${cfg.ntfyTokenFile}"
+          lib.optional (cfg.telegramBotTokenFile != null) "telegram-bot-token:${cfg.telegramBotTokenFile}"
           ++ lib.optional (cfg.githubAppKeyFile != null) "github-app-key:${cfg.githubAppKeyFile}"
           ++ lib.optional (
             cfg.githubWebhookSecretFile != null

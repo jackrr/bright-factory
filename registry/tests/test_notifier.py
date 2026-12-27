@@ -1,11 +1,12 @@
 import asyncio
+import json
 
 import httpx
 import pytest
 from test_registry import FakeHarness, text
 
 from bright_registry import config
-from bright_registry.notifier import Notifier, Ntfy, Push
+from bright_registry.notifier import Notifier, Telegram, Push
 from bright_registry.registry import ME, Registry
 from bright_registry.store import Store
 
@@ -109,31 +110,67 @@ async def test_pushes_failed(registry, harness, pushes):
     assert [p.attention for p in pushes] == ["failed"]
 
 
-async def test_ntfy_deep_links_to_the_conversation():
+async def test_done_pushes_only_for_sessions_i_started(registry, pushes):
+    mine = registry.create_session(ME, harness="fake", task=[text("hi")])
+    registry.create_session(ME, harness="fake", task=[text("hi")], origin="loop")
+    await settle(registry)
+    assert [p.session_id for p in pushes] == [mine.id]
+
+
+async def test_loop_sessions_still_push_needs_me_but_not_done(registry, harness, pushes):
+    async def asks(turn):
+        await turn.request_approval("rm -rf build", None)
+
+    loop = registry.create_session(ME, harness="fake", origin="loop")
+    harness.behavior[loop.id] = asks
+    registry.send(ME, loop.id, [text("go")])
+    for _ in range(5):
+        await asyncio.sleep(0)
+    assert [p.attention for p in pushes] == ["needs-me"]
+    registry.decide(loop.id, next(iter(registry._approvals)), "approved")
+    await settle(registry)
+    assert [p.attention for p in pushes] == ["needs-me"]
+
+
+async def test_telegram_deep_links_to_the_conversation():
     requests: list[httpx.Request] = []
-    ntfy = Ntfy("https://ntfy.example/bright", "tok", "https://bright.example/")
-    ntfy.client = httpx.AsyncClient(
+    telegram = Telegram("tok", "42", "https://bright.example/")
+    telegram.client = httpx.AsyncClient(
         transport=httpx.MockTransport(lambda r: requests.append(r) or httpx.Response(200))
     )
-    await ntfy(Push(session_id="s1", attention="needs-me", title="Needs you", message="ok to buy?"))
-    await ntfy.aclose()
+    await telegram(
+        Push(session_id="s1", attention="needs-me", title="Needs you", message="ok to buy?")
+    )
+    await telegram.aclose()
 
     [r] = requests
-    assert str(r.url) == "https://ntfy.example/bright"
-    assert r.content == b"ok to buy?"
-    assert r.headers["Title"] == "Needs you"
-    assert r.headers["Priority"] == "high"
-    assert r.headers["Click"] == "https://bright.example/sessions/s1"
-    assert r.headers["Authorization"] == "Bearer tok"
+    assert str(r.url) == "https://api.telegram.org/bottok/sendMessage"
+    assert json.loads(r.content) == {
+        "chat_id": "42",
+        "text": "Needs you\nok to buy?\nhttps://bright.example/sessions/s1",
+    }
 
 
-def test_ntfy_config(tmp_path):
+async def test_telegram_without_a_web_url_omits_the_link():
+    requests: list[httpx.Request] = []
+    telegram = Telegram("tok", "42")
+    telegram.client = httpx.AsyncClient(
+        transport=httpx.MockTransport(lambda r: requests.append(r) or httpx.Response(200))
+    )
+    await telegram(Push(session_id="s1", attention="done", title="Done", message="ok"))
+    await telegram.aclose()
+
+    [r] = requests
+    assert json.loads(r.content)["text"] == "Done\nok"
+
+
+def test_telegram_config(tmp_path):
     cfg = tmp_path / "registry.toml"
-    cfg.write_text('web_url = "https://bright.example"\n[ntfy]\nurl = "https://ntfy.example/b"\n')
-    (tmp_path / "ntfy-token").write_text("secret\n")
+    cfg.write_text('web_url = "https://bright.example"\n[telegram]\nchat_id = "42"\n')
+    (tmp_path / "telegram-bot-token").write_text("secret\n")
 
     c = config.load({"BRIGHT_REGISTRY_CONFIG": str(cfg), "CREDENTIALS_DIRECTORY": str(tmp_path)})
-    assert c.ntfy == config.NtfyConfig(url="https://ntfy.example/b", token="secret")
+    assert c.telegram == config.TelegramConfig(chat_id="42", bot_token="secret")
     assert c.web_url == "https://bright.example"
-    assert config.load({"BRIGHT_REGISTRY_CONFIG": str(cfg)}).ntfy.token is None
-    assert config.load({}).ntfy is None
+    assert config.load({"BRIGHT_REGISTRY_CONFIG": str(cfg)}).telegram.bot_token is None
+    assert config.load({}).telegram is None
