@@ -1,4 +1,5 @@
 import asyncio
+import html
 import logging
 from collections.abc import Awaitable, Callable
 from contextlib import ExitStack
@@ -106,10 +107,14 @@ class Telegram:
         self.client = httpx.AsyncClient(timeout=10)
 
     async def __call__(self, push: Push) -> None:
-        text = f"{push.title}\n{push.message}"
+        text = f"{html.escape(push.title)}\n{html.escape(push.message)}"
         if self.web_url:
-            text += f"\n{self.web_url.rstrip('/')}/sessions/{push.session_id}"
-        r = await self.client.post(self.url, json={"chat_id": self.chat_id, "text": text})
+            url = html.escape(f"{self.web_url.rstrip('/')}/sessions/{push.session_id}", quote=True)
+            text += f'\n<a href="{url}">{url}</a>'
+        r = await self.client.post(
+            self.url,
+            json={"chat_id": self.chat_id, "text": text, "parse_mode": "HTML"},
+        )
         r.raise_for_status()
 
     async def aclose(self) -> None:
