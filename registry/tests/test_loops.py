@@ -10,6 +10,7 @@ from fastapi.testclient import TestClient
 from test_registry import FakeHarness
 
 from bright_registry.github import GitHub
+from bright_registry.linear import Linear
 from bright_registry.loops import Loop, Loops, SourceEvent, Trigger
 from bright_registry.main import create_app, main
 from bright_registry.registry import Registry, RegistryError
@@ -115,6 +116,27 @@ def test_store_adds_the_concurrency_column_to_old_loop_runs(tmp_path):
     assert store.loop_run_sessions("review", "o/r#7") == []
 
 
+async def test_max_concurrent_caps_the_loops_running_sessions(loops):
+    loops.save(REVIEW.model_copy(update={"max_concurrent": 1}))
+    assert len(loops.handle(event(id="a", draft="false", number="1"))) == 1
+    assert loops.handle(event(id="b", draft="false", number="2")) == []
+    await loops.registry.idle()
+    assert len(loops.handle(event(id="b", draft="false", number="2"))) == 1
+
+
+async def test_max_concurrent_two_runs_two_sessions_at_once(loops):
+    loops.save(REVIEW.model_copy(update={"max_concurrent": 2}))
+    assert len(loops.handle(event(id="a", draft="false", number="1"))) == 1
+    assert len(loops.handle(event(id="b", draft="false", number="2"))) == 1
+    assert loops.handle(event(id="c", draft="false", number="3")) == []
+    await loops.registry.idle()
+
+
+def test_max_concurrent_must_be_positive():
+    with pytest.raises(ValueError):
+        Loop(**{**REVIEW.model_dump(), "max_concurrent": 0})
+
+
 async def test_events_from_before_the_loop_are_ignored(loops):
     assert loops.handle(event(at=now() - timedelta(days=1), draft="false")) == []
 
@@ -216,6 +238,30 @@ async def test_code_review_triggers():
     assert loops.handle(gh("issue_comment.created", "c3", body="/review")) == []
     await registry.idle()
     assert len(loops.handle(gh("issue_comment.created", "c4", body=" /review the auth"))) == 1
+
+
+async def test_dev_linear_loop_starts_a_dev_session_per_issue():
+    definition = Path(__file__).parents[2] / "agents" / "dev-linear.toml"
+    loop = Loop(**tomllib.loads(definition.read_text()), name="dev-linear")
+    registry = Registry(Store(), {"dev": FakeHarness()})
+    loops = Loops(registry, {"linear": Linear("id", "secret")})
+    loops.save(loop)
+
+    assert loop.harness == "dev" and loop.max_concurrent == 2
+    fields = {
+        "type": "issue.eligible",
+        "id": "JAC-7",
+        "identifier": "JAC-7",
+        "title": "Fix it",
+        "url": "https://linear.app/x/issue/JAC-7",
+        "description": "Do it.",
+    }
+    eligible = SourceEvent("linear", now(), fields)
+    (s,) = loops.handle(eligible)
+    assert s.harness == "dev"
+    assert loops.handle(eligible) == []
+    await registry.idle()
+    await loops.sources["linear"].aclose()
 
 
 def test_chat_api_lists_loops_with_their_latest_runs(harness):

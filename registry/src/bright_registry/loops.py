@@ -45,6 +45,12 @@ class Loop(BaseModel):
     prompt: str = Field(description="The session's task; the event's fields follow it.")
     harness: str | None = Field(default=None, description="Default: the registry's.")
     model: str | None = None
+    max_concurrent: int | None = Field(
+        default=None,
+        ge=1,
+        description="At most this many sessions the loop started may run a turn at once; "
+        "None means no cap.",
+    )
     enabled: bool = True
 
 
@@ -183,6 +189,10 @@ class Loops:
             fields = _Blank(event.fields)
             key = trigger.dedup.format_map(fields)
             if self.store.has_loop_run(loop.name, key):
+                continue
+            if loop.max_concurrent is not None and sum(
+                map(self.registry.busy, self.store.loop_sessions(loop.name))
+            ) >= loop.max_concurrent:
                 continue
             concurrency = trigger.concurrency and trigger.concurrency.format_map(fields)
             if concurrency and any(

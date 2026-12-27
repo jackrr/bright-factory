@@ -414,6 +414,14 @@ class Store:
             is not None
         )
 
+    def loop_sessions(self, loop: str) -> list[str]:
+        return [
+            r[0]
+            for r in self.db.execute(
+                "SELECT session_id FROM loop_runs WHERE loop = ?", (loop,)
+            )
+        ]
+
     def loop_run_sessions(self, loop: str, concurrency: str) -> list[str]:
         return [
             r[0]

@@ -15,6 +15,8 @@ from bright_registry import chat_api, config, sessions_mcp, tracing, web
 from bright_registry import github as github_source
 from bright_registry.github import NAME as GITHUB
 from bright_registry.github import GitHub
+from bright_registry.linear import NAME as LINEAR
+from bright_registry.linear import Linear
 from bright_registry.loops import Loops, Source
 from bright_registry.notifier import Notifier, Ntfy
 from bright_registry.registry import Registry
@@ -33,7 +35,7 @@ def create_app(
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
-        store = ntfy = notifier = tracer_provider = github = None
+        store = ntfy = notifier = tracer_provider = github = linear = None
         apps: dict[int, GitHub] = {}
         reg = registry
         loop_sources = dict(sources or {})
@@ -58,6 +60,19 @@ def create_app(
                     store,
                     webhook_secret=cfg.github.webhook_secret,
                     poll_interval=cfg.github.poll_interval,
+                )
+            if cfg.linear:
+                if not (cfg.linear.client_id and cfg.linear.client_secret):
+                    raise ValueError(
+                        "[linear] needs LINEAR_CLIENT_ID and LINEAR_CLIENT_SECRET"
+                    )
+                linear = loop_sources[LINEAR] = Linear(
+                    cfg.linear.client_id,
+                    cfg.linear.client_secret,
+                    team_key=cfg.linear.team_key,
+                    label=cfg.linear.label,
+                    status=cfg.linear.status,
+                    poll_interval=cfg.linear.poll_interval,
                 )
         app.state.registry = reg
         app.state.github = loop_sources.get(GITHUB)
@@ -85,6 +100,8 @@ def create_app(
             await loops.aclose()
             for app in apps.values():
                 await app.aclose()
+            if linear:
+                await linear.aclose()
             await reg.shutdown()
             if notifier:
                 await notifier.aclose()

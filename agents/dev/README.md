@@ -88,6 +88,27 @@ The agent works unattended, so run it in a permission mode that doesn't prompt, 
 [loops](../../README.md#loops): the sandbox is its boundary. Otherwise every command it runs
 stops at `needs-me`.
 
+## Loop on Linear tickets
+
+[`dev-linear.toml`](../dev-linear.toml) seeds a loop that starts a session of the `dev`
+harness for each unblocked Linear issue in Todo status labelled `agent-eligible`. The `[linear]`
+source polls every `poll_interval` seconds; see the root [`README.md`](../../README.md#loops).
+The loop's `max_concurrent` (2 by default) caps how many dev sessions run at once; change it
+in the loop config, e.g. in `~/nixos-niri/hosts/big-guy/configuration.nix`:
+
+```nix
+services.bright-registry.settings = {
+  linear = { team_key = "JAC"; label = "agent-eligible"; status = "Todo"; };
+  loop.dev-linear =
+    builtins.fromTOML (builtins.readFile "${bright-factory}/agents/dev-linear.toml");
+};
+```
+
+The registry needs the Linear OAuth app credentials as `LINEAR_CLIENT_ID` and
+`LINEAR_CLIENT_SECRET` in its environment (already in `bright-registry.env` for
+linear-triage) or as systemd credentials. Loop sessions have no parent, so the dev agent
+posts its pull request with `share_link` rather than `send_to_parent`.
+
 ## Verify
 
 1. Ask the assistant for a small change, e.g. a README fix. It spawns a `dev` session.

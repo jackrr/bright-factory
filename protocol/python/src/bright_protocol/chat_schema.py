@@ -237,6 +237,12 @@ class Loop(BaseModel):
         str | None, Field(description="Null means the registry's default harness.")
     ]
     model: str | None
+    max_concurrent: Annotated[
+        int | None,
+        Field(
+            description='At most this many sessions the loop started may run a turn at once; null means no cap.'
+        ),
+    ] = None
     enabled: bool
     seeded: Annotated[
         bool,

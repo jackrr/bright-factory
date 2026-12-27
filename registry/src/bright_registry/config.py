@@ -34,6 +34,16 @@ class GitHubConfig:
 
 
 @dataclass
+class LinearConfig:
+    client_id: str
+    client_secret: str
+    team_key: str = "JAC"
+    label: str = "agent-eligible"
+    status: str = "Todo"
+    poll_interval: float = 300
+
+
+@dataclass
 class RepoToken:
     repo: str
     app: GitHubConfig | None = None
@@ -47,6 +57,7 @@ class Config:
     default_harness: str | None = None
     ntfy: NtfyConfig | None = None
     github: GitHubConfig | None = None
+    linear: LinearConfig | None = None
     loops: list[Loop] = field(default_factory=list)
     tracing: TracingConfig | None = None
     web_url: str | None = None
@@ -129,10 +140,20 @@ def load(env: dict[str, str] = os.environ) -> Config:
                                                # without one, webhooks are refused; polling still runs
     poll_interval = 300  # seconds
 
+    [linear]  # a Linear OAuth app, the source of loops with source = "linear"
+    client_id_file = "/run/secrets/client-id"  # default: $CREDENTIALS_DIRECTORY/LINEAR_CLIENT_ID,
+                                                 # else $LINEAR_CLIENT_ID
+    client_secret_file = "/run/secrets/client-secret"  # the same for LINEAR_CLIENT_SECRET
+    team_key = "JAC"  # this is the default
+    label = "agent-eligible"  # the label an eligible issue must have; this is the default
+    status = "Todo"  # the status an eligible issue must be in; this is the default
+    poll_interval = 300  # seconds
+
     [loop.code-review]  # seeded loops: made exactly these at every start, and only
                         # changed here; e.g. agents/code-review.toml
     source = "github"
     prompt = "..."
+    max_concurrent = 2  # optional: at most this many of the loop's sessions run a turn at once
     triggers = [{ event = "pull_request.opened" }]
 
     instructions = "..."  # given to every harness's agents at the start of each agent session
@@ -200,6 +221,7 @@ def load(env: dict[str, str] = os.environ) -> Config:
         default_harness=default,
         ntfy=_ntfy(raw["ntfy"], env) if "ntfy" in raw else None,
         github=_github(raw["github"], env) if "github" in raw else None,
+        linear=_linear(raw["linear"], env) if "linear" in raw else None,
         loops=[Loop(**{**loop, "name": name}) for name, loop in raw.get("loop", {}).items()],
         tracing=TracingConfig(**raw["tracing"]) if "tracing" in raw else None,
         web_url=raw.get("web_url"),
@@ -276,6 +298,25 @@ def _github(raw: dict, env: dict[str, str]) -> GitHubConfig:
         webhook_secret=_secret(raw.get("webhook_secret_file"), "github-webhook-secret", env),
         poll_interval=raw.get("poll_interval", 300),
     )
+
+
+def _linear(raw: dict, env: dict[str, str]) -> LinearConfig:
+    return LinearConfig(
+        client_id=_linear_secret(raw.get("client_id_file"), "LINEAR_CLIENT_ID", env),
+        client_secret=_linear_secret(
+            raw.get("client_secret_file"), "LINEAR_CLIENT_SECRET", env
+        ),
+        team_key=raw.get("team_key") or env.get("LINEAR_TEAM_KEY") or "JAC",
+        label=raw.get("label", "agent-eligible"),
+        status=raw.get("status", "Todo"),
+        poll_interval=raw.get("poll_interval", 300),
+    )
+
+
+def _linear_secret(path: str | None, name: str, env: dict[str, str]) -> str:
+    if path is not None:
+        return Path(path).read_text().strip()
+    return _secret(None, name, env) or env.get(name, "")
 
 
 def _secret(path: str | None, credential: str, env: dict[str, str]) -> str | None:

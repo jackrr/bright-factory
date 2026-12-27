@@ -12,6 +12,7 @@ One repo for the Bright Factory orchestrator, its protocol, agents, tools and cl
 | `agents/dev/` | The dev agent, which turns a request to the assistant into a pull request on this repo: its prompt and setup. |
 | `agents/memory.md` | The instructions every agent session opens with: the memory write policy for the Graphiti MCP server, how to handle tool failures, and how to reply. |
 | `agents/code-review.toml` | The code review loop, as data: see [Loops](#loops). |
+| `agents/dev-linear.toml` | The dev agent's loop on Linear tickets: see [Loops](#loops). |
 | `mcp/` | MCP servers: movies (watchlist and recommendations), linear-triage (todo capture and triage), jellyfin-mcp (the music library). |
 | `sandboxes/` | How agent sessions run sandboxed: podman containers with an egress proxy, and their setup. Devcontainer manifests (per-app `devcontainer.json` files stay in each app's repo) will produce sandbox images. |
 | `clients/tui/` | Terminal chat client. |
@@ -157,9 +158,24 @@ Keep Jellyfin's "Save metadata into media folders" (NFO) off for my music librar
 
 A loop starts a top-level session (`origin` `loop`) for each event from its source that one of its triggers matches. Loops are kept in the registry's database and come two ways. **Seeded** loops are `[loop.<name>]` entries in the registry config: every start makes the seeded loops exactly those (adding, replacing, and deleting ones no longer configured), and only the config changes them. Other loops are made by agents with the sessions tools `save_loop` and `delete_loop`, each of which waits for my approval; agents cannot change or delete seeded loops. `list_loops`, and `bright-registry loops` as the service user, list them all with a `seeded` flag.
 
-A loop has a `name`, a `source`, a `prompt` (the session's task, followed by the event's fields), `triggers`, and optionally `harness`, `model` and `enabled`. Each trigger names an `event` type, may `match` event fields against regexes, and has a `dedup` template over the event's fields (default `{id}`): the loop starts no session for a key it has run before. A trigger may also have a `concurrency` template: the loop starts no session while one it started for the same key has a turn running, e.g. `{repo}#{number}` for one session per pull request at a time. The first trigger an event matches wins. A loop ignores events from before it was first saved.
+A loop has a `name`, a `source`, a `prompt` (the session's task, followed by the event's fields), `triggers`, and optionally `harness`, `model`, `enabled` and `max_concurrent`. Each trigger names an `event` type, may `match` event fields against regexes, and has a `dedup` template over the event's fields (default `{id}`): the loop starts no session for a key it has run before. A trigger may also have a `concurrency` template: the loop starts no session while one it started for the same key has a turn running, e.g. `{repo}#{number}` for one session per pull request at a time. A loop's `max_concurrent` caps how many sessions it started have a turn running at once across all keys; an event over the cap starts no session and is not marked as run, so it can start one later. The first trigger an event matches wins. A loop ignores events from before it was first saved.
 
-The only source so far is `github`, a GitHub App. It hears of `pull_request.opened`, `pull_request.ready_for_review` and `issue_comment.created` (on open pull requests only) by webhook at `/github/webhook`, and by polling every repository the App is installed on as a backstop; both give an event the same `id`. Events carry `repo`, `installation`, `number`, `title`, `url`, `author`, `association` (GitHub's `author_association`), `body`, and `draft`, `head_sha` and `base` for pull requests or `comment_id` for comments. A loop session's agent gets `GH_TOKEN`, an App token limited to the event's repository that lasts an hour, so `gh` acts as the App's bot. The App's own comments are ignored.
+The sources are `github` and `linear`. `github` is a GitHub App. It hears of `pull_request.opened`, `pull_request.ready_for_review` and `issue_comment.created` (on open pull requests only) by webhook at `/github/webhook`, and by polling every repository the App is installed on as a backstop; both give an event the same `id`. Events carry `repo`, `installation`, `number`, `title`, `url`, `author`, `association` (GitHub's `author_association`), `body`, and `draft`, `head_sha` and `base` for pull requests or `comment_id` for comments. A loop session's agent gets `GH_TOKEN`, an App token limited to the event's repository that lasts an hour, so `gh` acts as the App's bot. The App's own comments are ignored.
+
+`linear` is a Linear OAuth app. Every `poll_interval` seconds it asks Linear for issues in the team `team_key` (default `JAC`) that are in status `status` (default `Todo`), have the label `label` (default `agent-eligible`) and have no open blockers, and emits an `issue.eligible` event for each with `id` and `identifier` (e.g. `JAC-123`), `title`, `url`, `description`, `state`, `labels`, `project`, `priority`, `estimate`, `due_date`, `created_at` and `updated_at`. Events are timestamped when polled, so a new loop picks up tickets that were already eligible. Configure it with:
+
+```nix
+services.bright-registry.settings.linear = {
+  team_key = "JAC";
+  label = "agent-eligible";
+  status = "Todo";
+  poll_interval = 300;
+};
+services.bright-registry.settings.loop.dev-linear =
+  builtins.fromTOML (builtins.readFile "${bright-factory}/agents/dev-linear.toml");
+```
+
+The source uses the same OAuth app credentials as linear-triage, `LINEAR_CLIENT_ID` and `LINEAR_CLIENT_SECRET`, from the registry's environment or systemd credentials (or `client_id_file` and `client_secret_file` in `[linear]`). [`agents/dev-linear.toml`](agents/dev-linear.toml) is the dev agent loop: it runs the `dev` harness on each eligible ticket, once per `identifier`, with `max_concurrent = 2` (change it there).
 
 To set it up, create a GitHub App with repository permissions Pull requests: read and write, Contents: read, Issues: read and Metadata: read, subscribed to Pull request and Issue comment events, with a webhook URL of `https://<registry>/github/webhook` and a webhook secret, and install it on the repositories to watch. Then:
 
