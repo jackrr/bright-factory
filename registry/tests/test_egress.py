@@ -164,6 +164,26 @@ async def test_reaches_an_upstream_on_its_socket_with_the_agents_traceparent(soc
     assert b"forged" not in traced
 
 
+async def test_a_traced_gateway_upstream_carries_the_agents_traceparent(sock_dir, ca):
+    server, port = await serve(echo_http)
+    gateway = Upstream(f"http://127.0.0.1:{port}", {}, paths=["/v1/messages"], models=["claude-*"], traced=True)
+    egress = await proxy(sock_dir, Policy(upstreams={"gateway": gateway}), ca)
+    egress.traceparent = "00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01"
+    body = b'{"model": "claude-s"}'
+
+    reply = await exchange(
+        sock_dir,
+        b"POST /gateway/v1/messages HTTP/1.1\r\nHost: 127.0.0.1:3128\r\n"
+        b"traceparent: forged\r\nContent-Length: %d\r\n\r\n%s" % (len(body), body),
+    )
+    await egress.close()
+    server.close()
+
+    assert reply.startswith(b"HTTP/1.1 200") and reply.endswith(body)
+    assert b"traceparent: 00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01" in reply
+    assert b"forged" not in reply
+
+
 def test_ca_persists_and_bundles_the_public_roots(tmp_path):
     first = CA(tmp_path / "ca")
     again = CA(tmp_path / "ca")

@@ -15,13 +15,13 @@ One per session, served by the registry on `<dir>/<session>/egress.sock`. It han
 
 | Request | What happens |
 | --- | --- |
-| `http://127.0.0.1:3128/<name>/<path>` | **Upstream:** sent to the upstream's `url` plus `<path>`, with its `headers` set, over TCP or its unix `socket`. For services on the host: the model gateway, OTLP intake, MCP servers. `paths` limits the path prefixes allowed, and `models` limits the request body's `model` (globs). An upstream that adds a powerful key needs both. |
+| `http://127.0.0.1:3128/<name>/<path>` | **Upstream:** sent to the upstream's `url` plus `<path>`, with its `headers` set, over TCP or its unix `socket`. For services on the host: the model gateway, OTLP intake, MCP servers. `paths` limits the path prefixes allowed, and `models` limits the request body's `model` (globs). An upstream that adds a powerful key needs both. A `traced` one also gets the session's current `traceparent` header, as MCP requests do. |
 | HTTPS to a host in `credentials` | **Intercepted:** TLS is terminated with a certificate from the registry's sandbox CA, the host's headers are set, and the request goes on over real TLS. |
 | Anything to a host in `allow` | **Tunneled** untouched. An entry covers port 443 (or 80 for plain HTTP) unless it names a port, e.g. `"10.0.0.0/8:5432"`. A domain resolving to a loopback, private or link-local address is refused unless an IP or CIDR in `allow` covers it. |
 
 Everything else gets a 403, logged as `egress <session> refused: ...` in the registry's journal. That log is how to grow an allowlist.
 
-The registry hands MCP servers to sandboxed agents through the proxy automatically. The sessions server becomes `http://127.0.0.1:3128/mcp-sessions`, with its bearer token added by the proxy. `[mcp.*]` servers become `mcp-<name>`, with their `headers` and `socket` kept out of the sandbox. Each is limited to its URL's path. The proxy sets each MCP request's `traceparent` header to the span the agent is in, its open tool call or else its turn, replacing any the agent sent.
+The registry hands MCP servers to sandboxed agents through the proxy automatically. The sessions server becomes `http://127.0.0.1:3128/mcp-sessions`, with its bearer token added by the proxy. `[mcp.*]` servers become `mcp-<name>`, with their `headers` and `socket` kept out of the sandbox. Each is limited to its URL's path. The proxy sets each MCP request's `traceparent` header to the span the agent is in, its open tool call or else its turn, replacing any the agent sent. A `traced` upstream gets the same, so the model gateway files its spans under the session's trace whatever the harness's own config does.
 
 Header values are templates: `{NAME}` is the registry's or the session's variable. A header whose variable is unset is left out. The CA lives in the registry's state directory (`sandbox-ca/`). Each new container gets it at `/etc/bright-ca.pem`, alongside the public roots, and `SSL_CERT_FILE`, `NODE_EXTRA_CA_CERTS`, `GIT_SSL_CAINFO`, `CURL_CA_BUNDLE` and `REQUESTS_CA_BUNDLE` point there.
 
@@ -106,19 +106,19 @@ harness.claude-code = {
     } // {
       paths = [ "/v1/messages" ];
       models = [ "claude-*" ];
+      traced = true;
     };
     upstream.otel = { url = "http://127.0.0.1:6007"; paths = [ "/v1/traces" "/v1/metrics" "/v1/logs" ]; };
   };
 };
 ```
 
-opencode and the assistant: point the provider at the upstream and leave the key to the proxy:
+opencode and the assistant: point the provider at the upstream and leave the key and the traceparent to the proxy:
 
 ```nix
 opencodeConfig.provider.gateway.options = {
   baseURL = "http://127.0.0.1:3128/gateway/v1";
   apiKey = "sandboxed";
-  headers.traceparent = "{env:TRACEPARENT}";
 };
 
 harness.opencode = {
@@ -132,6 +132,7 @@ harness.opencode = {
     upstream.gateway = gatewayUpstream { Authorization = "Bearer {LITELLM_MASTER_KEY}"; } // {
       paths = [ "/v1/chat/completions" "/v1/models" ];
       models = builtins.attrNames opencodeConfig.provider.gateway.models;
+      traced = true;
     };
   };
 };

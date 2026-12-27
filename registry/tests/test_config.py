@@ -301,6 +301,7 @@ allow = ["github.com"]
 [harness.claude-code.sandbox.upstream.gateway]
 url = "http://127.0.0.1:4000"
 headers = { Authorization = "Bearer {CLAUDE_CODE_OAUTH_TOKEN}" }
+traced = true
 
 [harness.claude-code.sandbox.credentials."github.com"]
 basic = { username = "x-access-token", password = "{GH_TOKEN}" }
@@ -316,6 +317,7 @@ basic = { username = "x-access-token", password = "{GH_TOKEN}" }
     assert sonnet.spec.image == "localhost/bright-agent:latest"
     assert sonnet.spec.allow == ["github.com"]
     assert sonnet.spec.upstreams["gateway"].headers == {"Authorization": "Bearer {CLAUDE_CODE_OAUTH_TOKEN}"}
+    assert sonnet.spec.upstreams["gateway"].traced
     assert sonnet.spec.credentials["github.com"].basic == ("x-access-token", "{GH_TOKEN}")
 
 
