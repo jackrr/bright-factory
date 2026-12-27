@@ -147,8 +147,27 @@ async def test_telegram_deep_links_to_the_conversation():
     assert str(r.url) == "https://api.telegram.org/bottok/sendMessage"
     assert json.loads(r.content) == {
         "chat_id": "42",
-        "text": "Needs you\nok to buy?\nhttps://bright.example/sessions/s1",
+        "text": 'Needs you\nok to buy?\n<a href="https://bright.example/sessions/s1">https://bright.example/sessions/s1</a>',
+        "parse_mode": "HTML",
     }
+
+
+async def test_telegram_escapes_the_message_so_markup_cannot_break_parsing():
+    requests: list[httpx.Request] = []
+    telegram = Telegram("tok", "42", "https://bright.example")
+    telegram.client = httpx.AsyncClient(
+        transport=httpx.MockTransport(lambda r: requests.append(r) or httpx.Response(200))
+    )
+    await telegram(
+        Push(session_id="s1", attention="failed", title="Failed", message="a < b & c > d")
+    )
+    await telegram.aclose()
+
+    [r] = requests
+    assert json.loads(r.content)["text"] == (
+        "Failed\na &lt; b &amp; c &gt; d\n"
+        '<a href="https://bright.example/sessions/s1">https://bright.example/sessions/s1</a>'
+    )
 
 
 async def test_telegram_without_a_web_url_omits_the_link():
@@ -161,7 +180,7 @@ async def test_telegram_without_a_web_url_omits_the_link():
     await telegram.aclose()
 
     [r] = requests
-    assert json.loads(r.content)["text"] == "Done\nok"
+    assert json.loads(r.content) == {"chat_id": "42", "text": "Done\nok", "parse_mode": "HTML"}
 
 
 def test_telegram_config(tmp_path):
