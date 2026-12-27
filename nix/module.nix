@@ -285,11 +285,10 @@ in
 
     # podman's cgroup manager only engages when it finds the session bus; a
     # delegated user manager lets it create container cgroups instead of
-    # falling back to writing under root-owned system.slice.
-    environment.etc."systemd/system/user@.service.d/50-bright-delegate.conf".text = ''
-      [Service]
-      Delegate=cpu cpuset io memory pids
-    '';
+    # falling back to writing under root-owned system.slice. Set on the unit
+    # itself: a /etc drop-in would have to be written into the read-only
+    # system-units store path, which already carries NixOS's own override.
+    systemd.services."user@".serviceConfig.Delegate = "cpu cpuset io memory pids";
 
     # podman chmods a socket it creates to 0600, which would lock out the
     # registry; systemd creates it group-writable and hands it to podman.
