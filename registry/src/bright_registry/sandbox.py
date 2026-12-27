@@ -214,7 +214,7 @@ class Sandbox:
         env: Mapping[str, str],
     ) -> tuple[Policy, list[HttpMcpServer]]:
         upstreams = {
-            name: Upstream(u.url, fill_headers(u.headers, env), u.paths, u.models)
+            name: Upstream(u.url, fill_headers(u.headers, env), u.paths, u.models, traced=u.traced)
             for name, u in self.spec.upstreams.items()
         }
         visible: list[HttpMcpServer] = []

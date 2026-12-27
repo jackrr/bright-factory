@@ -113,6 +113,8 @@ def load(env: dict[str, str] = os.environ) -> Config:
                 # registry's or the session's variable; unset leaves the header out
     paths = ["/v1/messages"]  # path prefixes the agent may request; default: any
     models = ["claude-*"]  # globs a request body's "model" must match; default: any
+    traced = true  # the proxy sets each request's traceparent to the span the agent is
+                   # in, as it does for MCP requests; default: false
 
     [harness.claude-code.sandbox.credentials."api.github.com"]  # HTTPS, intercepted
     headers = { Authorization = "token {GH_TOKEN}" }
@@ -261,7 +263,10 @@ def _spec(raw: dict) -> SandboxSpec:
         user=raw.get("user", "agent"),
         allow=raw.get("allow", []),
         upstreams={
-            name: Upstream(u["url"], u.get("headers", {}), u.get("paths", []), u.get("models", []))
+            name: Upstream(
+                u["url"], u.get("headers", {}), u.get("paths", []), u.get("models", []),
+                traced=u.get("traced", False),
+            )
             for name, u in raw.get("upstream", {}).items()
         },
         credentials={

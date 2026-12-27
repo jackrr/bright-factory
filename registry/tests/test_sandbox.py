@@ -142,6 +142,26 @@ def test_policy_fills_credentials_and_hides_mcp_secrets(podman):
     ]
 
 
+def test_policy_traces_the_upstreams_configured_traced(podman):
+    spec = SandboxSpec(
+        image="i",
+        upstreams={
+            "gateway": Upstream(
+                "http://127.0.0.1:4000", {"Authorization": "Bearer {MODEL_TOKEN}"},
+                ["/v1/messages"], ["claude-*"], traced=True,
+            ),
+            "otel": Upstream("http://127.0.0.1:6007"),
+        },
+    )
+    policy, _ = Sandbox(spec, podman).policy([], {"MODEL_TOKEN": "t"})
+
+    assert policy.upstreams["gateway"] == Upstream(
+        "http://127.0.0.1:4000", {"Authorization": "Bearer t"}, ["/v1/messages"], ["claude-*"],
+        traced=True,
+    )
+    assert not policy.upstreams["otel"].traced
+
+
 def test_fill():
     assert fill("Bearer {A}", {"A": "x"}) == "Bearer x"
     assert fill("Bearer {A}", {}) is None
