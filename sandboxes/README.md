@@ -23,6 +23,8 @@ Everything else gets a 403, logged as `egress <session> refused: ...` in the reg
 
 The registry hands MCP servers to sandboxed agents through the proxy automatically. The sessions server becomes `http://127.0.0.1:3128/mcp-sessions`, with its bearer token added by the proxy. `[mcp.*]` servers become `mcp-<name>`, with their `headers` and `socket` kept out of the sandbox. Each is limited to its URL's path. The proxy sets each MCP request's `traceparent` header to the span the agent is in, its open tool call or else its turn, replacing any the agent sent. A `traced` upstream gets the same, so the model gateway files its spans under the session's trace whatever the harness's own config does.
 
+With a `[tracing]` config, every session's policy also gets a `phoenix` upstream — the OTLP endpoint's origin, since the trace backend serves its UI and API on the port the registry sends spans to — so an agent can fetch and debug its own session's traces through it, e.g. `curl http://127.0.0.1:3128/phoenix/`. A harness that configures an `upstream.phoenix` of its own keeps it.
+
 Header values are templates: `{NAME}` is the registry's or the session's variable. A header whose variable is unset is left out. The CA lives in the registry's state directory (`sandbox-ca/`). Each new container gets it at `/etc/bright-ca.pem`, alongside the public roots, and `SSL_CERT_FILE`, `NODE_EXTRA_CA_CERTS`, `GIT_SSL_CAINFO`, `CURL_CA_BUNDLE` and `REQUESTS_CA_BUNDLE` point there.
 
 ## Images

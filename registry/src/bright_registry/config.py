@@ -1,7 +1,9 @@
+import logging
 import os
 import tomllib
 from dataclasses import dataclass, field
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from bright_registry import skills
 from bright_registry.skills import Skill
@@ -9,6 +11,8 @@ from bright_registry.acp import AcpHarness
 from bright_registry.egress import CA, Upstream
 from bright_registry.loops import Loop
 from bright_registry.sandbox import Credential, McpServer, Podman, Sandbox, SandboxSpec
+
+log = logging.getLogger(__name__)
 
 
 @dataclass
@@ -132,6 +136,12 @@ def load(env: dict[str, str] = os.environ) -> Config:
     project = "bright-factory"  # the Phoenix project; this is the default
     ui_url = "http://phoenix.example:6006"  # the Phoenix UI, which clients link session traces to
 
+    # With [tracing], every harness's sandboxes also get a `phoenix` upstream, at
+    # http://127.0.0.1:3128/phoenix: the endpoint's origin, since the trace backend
+    # serves its UI and API on the port the registry sends spans to, so an agent can
+    # fetch the traces its own session makes. A harness that configures an
+    # upstream.phoenix of its own keeps it.
+
     [telegram]  # pushes to a Telegram chat
     chat_id = "123456789"  # the chat to send to
     bot_token_file = "/run/secrets/telegram-bot-token"  # default:
@@ -219,6 +229,9 @@ def load(env: dict[str, str] = os.environ) -> Config:
     default = raw.get("default_harness", next(iter(harnesses), None))
     if default is not None and default not in harnesses:
         raise ValueError(f"default_harness {default!r} is not a configured harness")
+    tracing = TracingConfig(**raw["tracing"]) if "tracing" in raw else None
+    if tracing is not None:
+        _give_sandboxes_the_traces(harnesses, tracing)
     return Config(
         db=Path(raw.get("db", state_dir / "registry.db")),
         harnesses=harnesses,
@@ -227,12 +240,31 @@ def load(env: dict[str, str] = os.environ) -> Config:
         github=_github(raw["github"], env) if "github" in raw else None,
         linear=_linear(raw["linear"], env) if "linear" in raw else None,
         loops=[Loop(**{**loop, "name": name}) for name, loop in raw.get("loop", {}).items()],
-        tracing=TracingConfig(**raw["tracing"]) if "tracing" in raw else None,
+        tracing=tracing,
         web_url=raw.get("web_url"),
         web_root=Path(raw["web_root"]) if "web_root" in raw else None,
         github_repos=github_repos,
         skills=harness_skills,
     )
+
+
+def _give_sandboxes_the_traces(harnesses: dict[str, AcpHarness], tracing: TracingConfig) -> None:
+    """Every sandbox also gets a route to the traces its session makes: a phoenix
+    upstream, at http://LISTEN/phoenix, so an agent can debug them itself. The URL is
+    the OTLP endpoint's origin: the trace backend serves its UI and API on the port the
+    registry already sends spans to, over the connection the registry trusts. A harness
+    that configures an upstream.phoenix of its own keeps it."""
+    url = _origin(tracing.endpoint)
+    if not url:
+        log.warning("tracing endpoint %r has no origin; sandboxes get no phoenix route", tracing.endpoint)
+        return
+    for harness in harnesses.values():
+        harness.sandbox.spec.upstreams.setdefault("phoenix", Upstream(url))
+
+
+def _origin(url: str) -> str:
+    parts = urlsplit(url)
+    return f"{parts.scheme}://{parts.netloc}" if parts.netloc else ""
 
 
 def _sessions_mcp_url(env: dict[str, str]) -> str:
