@@ -38,7 +38,8 @@ class GitHubConfig:
 class LinearConfig:
     client_id: str
     client_secret: str
-    team_key: str = "JAC"
+    team_key: str | None = None
+    """None: every team of the org, whatever the issues' projects."""
     label: str = "agent-eligible"
     status: str = "Todo"
     poll_interval: float = 300
@@ -148,7 +149,8 @@ def load(env: dict[str, str] = os.environ) -> Config:
     client_id_file = "/run/secrets/client-id"  # default: $CREDENTIALS_DIRECTORY/LINEAR_CLIENT_ID,
                                                  # else $LINEAR_CLIENT_ID
     client_secret_file = "/run/secrets/client-secret"  # the same for LINEAR_CLIENT_SECRET
-    team_key = "JAC"  # this is the default
+    team_key = "JAC"  # optional: only this team's issues; unset or empty, every team's
+                      # issues in the org are eligible, whatever their projects
     label = "agent-eligible"  # the label an eligible issue must have; this is the default
     status = "Todo"  # the status an eligible issue must be in; this is the default
     poll_interval = 300  # seconds
@@ -326,7 +328,7 @@ def _linear(raw: dict, env: dict[str, str]) -> LinearConfig:
         client_secret=_linear_secret(
             raw.get("client_secret_file"), "LINEAR_CLIENT_SECRET", env
         ),
-        team_key=raw.get("team_key") or env.get("LINEAR_TEAM_KEY") or "JAC",
+        team_key=raw.get("team_key") or env.get("LINEAR_TEAM_KEY") or None,
         label=raw.get("label", "agent-eligible"),
         status=raw.get("status", "Todo"),
         poll_interval=raw.get("poll_interval", 300),

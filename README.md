@@ -164,11 +164,12 @@ A loop has a `name`, a `source`, a `prompt` (the session's task, followed by the
 
 The sources are `github` and `linear`. `github` is a GitHub App. It hears of `pull_request.opened`, `pull_request.ready_for_review` and `issue_comment.created` (on open pull requests only) by webhook at `/github/webhook`, and by polling every repository the App is installed on as a backstop; both give an event the same `id`. Events carry `repo`, `installation`, `number`, `title`, `url`, `author`, `association` (GitHub's `author_association`), `body`, and `draft`, `head_sha` and `base` for pull requests or `comment_id` for comments. A loop session's agent gets `GH_TOKEN`, an App token limited to the event's repository that lasts an hour, so `gh` acts as the App's bot. The App's own comments are ignored.
 
-`linear` is a Linear OAuth app. Every `poll_interval` seconds it asks Linear for issues in the team `team_key` (default `JAC`) that are in status `status` (default `Todo`), have the label `label` (default `agent-eligible`) and have no open blockers, and emits an `issue.eligible` event for each with `id` and `identifier` (e.g. `JAC-123`), `title`, `url`, `description`, `state`, `labels`, `project`, `priority`, `estimate`, `due_date`, `created_at`, `updated_at` and `branch_name` (Linear's suggested git branch name). Events are timestamped when polled, so a new loop picks up tickets that were already eligible. Configure it with:
+`linear` is a Linear OAuth app. Every `poll_interval` seconds it asks Linear for issues that are in status `status` (default `Todo`), have the label `label` (default `agent-eligible`) and have no open blockers — in the team `team_key` when set, and in every team of the org, whatever their projects, when it is not — and emits an `issue.eligible` event for each with `id` and `identifier` (e.g. `JAC-123`), `title`, `url`, `description`, `state`, `labels`, `project`, `priority`, `estimate`, `due_date`, `created_at`, `updated_at` and `branch_name` (Linear's suggested git branch name). Events are timestamped when polled, so a new loop picks up tickets that were already eligible. Configure it with:
 
 ```nix
 services.bright-registry.settings.linear = {
-  team_key = "JAC";
+  # team_key = "JAC";  # optional: only this team's issues; unset, every team's
+  #                    # issues in the org are eligible, whatever their projects
   label = "agent-eligible";
   status = "Todo";
   poll_interval = 300;
@@ -177,7 +178,7 @@ services.bright-registry.settings.loop.dev-linear =
   builtins.fromTOML (builtins.readFile "${bright-factory}/agents/dev-linear.toml");
 ```
 
-The source uses the same OAuth app credentials as linear-triage, `LINEAR_CLIENT_ID` and `LINEAR_CLIENT_SECRET`, from the registry's environment or systemd credentials (or `client_id_file` and `client_secret_file` in `[linear]`). [`agents/dev-linear.toml`](agents/dev-linear.toml) is the dev agent loop: it runs the `dev` harness on each eligible ticket, once per `identifier`, with `max_concurrent = 2` and `rerun_when_archived`, so archiving a ticket's session runs the ticket again (change it there).
+The source uses the same OAuth app credentials as linear-triage, `LINEAR_CLIENT_ID` and `LINEAR_CLIENT_SECRET`, from the registry's environment or systemd credentials (or `client_id_file` and `client_secret_file` in `[linear]`). [`agents/dev-linear.toml`](agents/dev-linear.toml) is the dev agent loop: it runs the `dev` harness on each eligible ticket, whatever its project and on whichever repository the ticket is about — of the repositories the `dev` harness's GitHub App covers — once per `identifier`, with `max_concurrent = 2` and `rerun_when_archived`, so archiving a ticket's session runs the ticket again (change it there).
 
 To set it up, create a GitHub App with repository permissions Pull requests: read and write, Contents: read, Issues: read and Metadata: read, subscribed to Pull request and Issue comment events, with a webhook URL of `https://<registry>/github/webhook` and a webhook secret, and install it on the repositories to watch. Then:
 

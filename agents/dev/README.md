@@ -103,14 +103,19 @@ sessions, Linear and GitHub tools reach the model directly.
 ## Loop on Linear tickets
 
 [`dev-linear.toml`](../dev-linear.toml) seeds a loop that starts a session of the `dev`
-harness for each unblocked Linear issue in Todo status labelled `agent-eligible`. The `[linear]`
-source polls every `poll_interval` seconds; see the root [`README.md`](../../README.md#loops).
+harness for each unblocked Linear issue in Todo status labelled `agent-eligible`, whatever
+its project. The `[linear]` source polls every `poll_interval` seconds; see the root
+[`README.md`](../../README.md#loops). The agent works on whichever repository the ticket is
+about, of the repositories the harness's GitHub App covers (`github.repos` above); a ticket
+that names no repository, or one it cannot access, the agent stops on rather than guessing.
 The loop's `max_concurrent` (2 by default) caps how many dev sessions run at once; change it
 in the loop config, e.g. in `~/nixos-niri/hosts/big-guy/configuration.nix`:
 
 ```nix
 services.bright-registry.settings = {
-  linear = { team_key = "JAC"; label = "agent-eligible"; status = "Todo"; };
+  # team_key = "JAC";  # optional: restrict to one team; unset, every team's
+  #                    # issues in the org are eligible, whatever their projects
+  linear = { label = "agent-eligible"; status = "Todo"; };
   loop.dev-linear =
     builtins.fromTOML (builtins.readFile "${bright-factory}/agents/dev-linear.toml");
 };

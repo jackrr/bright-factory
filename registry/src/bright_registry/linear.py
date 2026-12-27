@@ -37,24 +37,22 @@ FIELDS = (
 
 PRIORITIES = {0: "", 1: "urgent", 2: "high", 3: "medium", 4: "low"}
 
-ELIGIBLE_QUERY = """
+_ELIGIBLE_QUERY = """
 query EligibleIssues(
-  $team: String!
-  $state: String!
+{team_variable}  $state: String!
   $label: String!
   $after: String
-) {
+) {{
   issues(
     first: 50
     after: $after
-    filter: {
-      team: { key: { eq: $team } }
-      state: { name: { eqIgnoreCase: $state } }
-      labels: { some: { name: { eqIgnoreCase: $label } } }
-      hasBlockedByRelations: { eq: false }
-    }
-  ) {
-    nodes {
+    filter: {{
+{team_filter}      state: {{ name: {{ eqIgnoreCase: $state }} }}
+      labels: {{ some: {{ name: {{ eqIgnoreCase: $label }} }} }}
+      hasBlockedByRelations: {{ eq: false }}
+    }}
+  ) {{
+    nodes {{
       id
       identifier
       title
@@ -66,14 +64,22 @@ query EligibleIssues(
       createdAt
       updatedAt
       branchName
-      state { name }
-      project { name }
-      labels(first: 50) { nodes { name } }
-    }
-    pageInfo { hasNextPage endCursor }
-  }
-}
-"""
+      state {{ name }}
+      project {{ name }}
+      labels(first: 50) {{ nodes {{ name }} }}
+    }}
+    pageInfo {{ hasNextPage endCursor }}
+  }}
+}}"""
+
+#: One team's eligible issues.
+ELIGIBLE_QUERY = _ELIGIBLE_QUERY.format(
+    team_variable="  $team: String!\n",
+    team_filter="      team: { key: { eq: $team } }\n",
+)
+#: Every team's eligible issues in the org, whatever their projects: the project is
+#: never a filter criterion.
+ORG_ELIGIBLE_QUERY = _ELIGIBLE_QUERY.format(team_variable="", team_filter="")
 
 
 class LinearError(Exception):
@@ -82,7 +88,8 @@ class LinearError(Exception):
 
 class Linear:
     """A Linear OAuth app as a loop source. Polls for unblocked issues in the configured
-    team, status and label, and emits an issue.eligible event for each."""
+    status and label, in the configured team or, without one, in every team of the org
+    whatever their projects, and emits an issue.eligible event for each."""
 
     fields = FIELDS
 
@@ -91,7 +98,7 @@ class Linear:
         client_id: str,
         client_secret: str,
         *,
-        team_key: str = "JAC",
+        team_key: str | None = None,
         label: str = "agent-eligible",
         status: str = "Todo",
         poll_interval: float = 300,
@@ -135,15 +142,17 @@ class Linear:
         issues: list[dict[str, Any]] = []
         after = None
         while True:
-            data = await self._query(
-                ELIGIBLE_QUERY,
-                {
-                    "team": self.team_key,
-                    "state": self.status,
-                    "label": self.label,
-                    "after": after,
-                },
-            )
+            variables: dict[str, Any] = {
+                "state": self.status,
+                "label": self.label,
+                "after": after,
+            }
+            if self.team_key:
+                data = await self._query(
+                    ELIGIBLE_QUERY, {"team": self.team_key, **variables}
+                )
+            else:
+                data = await self._query(ORG_ELIGIBLE_QUERY, variables)
             page = data["issues"]
             issues.extend(page["nodes"])
             if not page["pageInfo"]["hasNextPage"]:
