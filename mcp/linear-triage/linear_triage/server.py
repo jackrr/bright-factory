@@ -14,7 +14,10 @@ mcp = MCPServer(
         "The user's todos, kept as Linear issues. To capture a todo, call list_projects "
         "and pick the project it belongs to, the Contexts it can be done in (home, out, "
         "computer, phone) and a rough size (XS <=15 min, S <=30 min, M <=1 h, L <=3 h, "
-        "XL half a day or more), then add_todo. To find todos, call search_todos with "
+        "XL half a day or more), then add_todo. To queue work for the dev agent, call "
+        "add_agent_todo: it creates the ticket in the Bright Factory project with the "
+        "agent-eligible label in Todo status, so the agent's loop picks it up. To find "
+        "todos, call search_todos with "
         "whatever filters fit the question (where the user is, how much time they have, "
         "what's due, what's important, what has sat a long time), as many times as "
         "it takes, and use your judgement on what to suggest. search_todos returns no "
@@ -97,6 +100,29 @@ def add_todo(
         priority=priority,
         due_date=due_date,
         description=description,
+    )
+    return _todo_to_dict(todo, todos.today_for(team))
+
+
+@mcp.tool()
+def add_agent_todo(
+    title: str,
+    description: str | None = None,
+    priority: Priority | None = None,
+    due_date: str | None = None,
+) -> dict:
+    """Capture a todo as a Linear issue the dev agent's loop picks up: it lands in the
+    Bright Factory project, carries the agent-eligible label and sits in Todo status, so
+    the agent can start on it. priority and due_date (YYYY-MM-DD) are optional."""
+    config, client = _get_context()
+    team = client.team(config.team_key)
+    todo = todos.capture_for_agent(
+        client,
+        team,
+        title,
+        description=description,
+        priority=priority,
+        due_date=due_date,
     )
     return _todo_to_dict(todo, todos.today_for(team))
 

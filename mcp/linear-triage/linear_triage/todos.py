@@ -17,6 +17,14 @@ SIZE_MINUTES: dict[str, int] = {"XS": 15, "S": 30, "M": 60, "L": 180, "XL": 240}
 PRIORITIES: dict[str, int] = {"urgent": 1, "high": 2, "medium": 3, "low": 4}
 PRIORITY_NAMES = {v: k for k, v in PRIORITIES.items()}
 
+# What makes a ticket agent-eligible: the dev agent's [linear] loop source picks up
+# unblocked issues in the team that carry the AGENT_LABEL label and sit in the AGENT_STATUS
+# status (its label and status defaults match these). AGENT_PROJECT is the project such
+# tickets land in. See agents/dev-linear.toml and the registry's [linear] source.
+AGENT_PROJECT = "Bright Factory"
+AGENT_LABEL = "agent-eligible"
+AGENT_STATUS = "Todo"
+
 
 @dataclass(frozen=True)
 class Todo:
@@ -186,6 +194,35 @@ def capture(
     return parse_todo(client.create_issue(input))
 
 
+def capture_for_agent(
+    client: LinearClient,
+    team: dict[str, Any],
+    title: str,
+    *,
+    description: str | None = None,
+    priority: str | None = None,
+    due_date: str | None = None,
+) -> Todo:
+    """Capture a todo the dev agent's loop can pick up: in the agent project, carrying the
+    agent label and in the agent status, so Linear shows it as agent-eligible."""
+    input = {
+        "teamId": team["id"],
+        "title": title,
+        "projectId": _project_id(team, AGENT_PROJECT),
+        "labelIds": [_label_id(team, AGENT_LABEL)],
+        "stateId": _state_id(team, AGENT_STATUS),
+        **_fields(
+            team,
+            project=None,
+            size=None,
+            priority=priority,
+            due_date=due_date,
+            description=description,
+        ),
+    }
+    return parse_todo(client.create_issue(input))
+
+
 def update(
     client: LinearClient,
     team: dict[str, Any],
@@ -301,3 +338,11 @@ def _context_label_id(team: dict[str, Any], context: str) -> str:
         if (label.get("parent") or {}).get("name") == CONTEXT_GROUP and label["name"] == context:
             return label["id"]
     raise LinearError(f"no {CONTEXT_GROUP} label {context!r} in Linear")
+
+
+def _label_id(team: dict[str, Any], name: str) -> str:
+    for label in team["labels"]["nodes"]:
+        if label["name"].lower() == name.lower():
+            return label["id"]
+    names = ", ".join(label["name"] for label in team["labels"]["nodes"])
+    raise LinearError(f"no Linear label {name!r}; labels: {names}")

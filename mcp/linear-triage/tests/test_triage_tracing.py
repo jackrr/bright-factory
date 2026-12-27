@@ -107,6 +107,7 @@ def test_each_tool_call_is_a_span_under_its_traceparent_header(tmp_path):
     assert {t["name"] for t in tools["tools"]} == {
         "list_projects",
         "add_todo",
+        "add_agent_todo",
         "update_todo",
         "complete_todo",
         "start_todo",

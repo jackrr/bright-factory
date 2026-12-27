@@ -6,6 +6,7 @@ MCP server that makes Linear the user's todo system: it captures todos as issues
 
 - `list_projects`: the team's open projects, so a new todo lands in the right one.
 - `add_todo`: create an issue with a project, Context labels, a size, priority, due date and description.
+- `add_agent_todo`: create an issue the dev agent's loop picks up — it lands in the `Bright Factory` project, carries the `agent-eligible` label and sits in `Todo` status — with an optional priority and due date.
 - `update_todo`: change any of those, the title or the status, by identifier (e.g. `JAC-12`). Contexts replace the todo's Context labels and leave its other labels alone; `clear_due_date` removes the due date.
 - `start_todo`: take on a ticket: assign it to the app (Linear delegates it to the app user) and move it to In Progress; returns its suggested `branch_name`.
 - `complete_todo`: move a todo to the team's Done status.
