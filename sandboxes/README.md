@@ -46,7 +46,7 @@ services.bright-registry.sandbox = {
 };
 ```
 
-This creates the `bright-sandbox` system user, with a subuid range for 256 concurrent sandboxes, and its rootless podman API service at `/run/bright-sandbox/podman.sock`. It also loads the images and points the registry's `[sandbox]` at that service. The registry joins the `bright-sandbox` group to reach the API socket. The module refuses a harness without `sandbox`. The service is started with `KillMode=process`, so restarting it leaves containers running.
+This creates the `bright-sandbox` system user, with a subuid range for 256 concurrent sandboxes, and its rootless podman API service at `/run/bright-sandbox/podman.sock`. The API service runs in the user's own systemd session (`linger = true` plus a `Delegate` drop-in for `user@.service`), which is what lets rootless podman create container cgroups through the session's systemd instead of falling back to cgroupfs. It also loads the images and points the registry's `[sandbox]` at that service. The registry joins the `bright-sandbox` group to reach the API socket. The module refuses a harness without `sandbox`. The service is started with `KillMode=process`, so restarting it leaves containers running.
 
 `agentPackages` now only needs what host-side MCP servers run: `packages.movies`, `packages.linear-triage` and `packages.jellyfin-mcp`. The agent commands, `gh` and `git` move into the image.
 
@@ -149,7 +149,7 @@ The code review loop needs nothing new. Its session's `GH_TOKEN` becomes a place
 
 Each of these is checked here only against stand-ins (unit tests, a fake podman). Check them for real after deploying:
 
-1. **The container starts:** `sudo -u bright-sandbox env XDG_RUNTIME_DIR=/run/bright-sandbox podman ps` lists `bright-<session>` after a turn. `--init` needs podman's `catatonit`, which NixOS's podman module configures. `--userns=auto` needs the subuid range in `/etc/subuid`, and socat as container root must be able to connect to the socket (mode 0666, in 0711 directories).
+1. **The container starts:** `sudo -u bright-sandbox podman --url unix:///run/bright-sandbox/podman.sock ps` lists `bright-<session>` after a turn, and the session's systemd shows no `cgroupfs` warnings (`journalctl --user -M bright-sandbox@`). `--init` needs podman's `catatonit`, which NixOS's podman module configures. `--userns=auto` needs the subuid range in `/etc/subuid`, and socat as container root must be able to connect to the socket (mode 0666, in 0711 directories).
 2. **Claude Code on the subscription:** a claude-code session answers. In LiteLLM's logs its requests show `used_client_oauth_token`. Check the `claude-*` wildcard matches Claude Code's model names, and that with the OAuth header removed the request fails rather than using the API key.
 3. **Claude Code's other traffic:** watch for `egress ... refused` lines. If it needs `api.anthropic.com` directly (e.g. OAuth profile), add `credentials."api.anthropic.com".headers.Authorization = "Bearer {CLAUDE_CODE_OAUTH_TOKEN}"`.
 4. **MCP over the proxy:** the sessions, graphiti, movies and linear-triage tools work from both claude-code and opencode, so each client honours the proxy variables for plain HTTP. Node needs `NODE_USE_ENV_PROXY=1`, which the registry sets.

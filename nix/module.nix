@@ -63,14 +63,10 @@ let
     serviceConfig = {
       User = "bright-sandbox";
       Group = "bright-sandbox";
-      RuntimeDirectory = "bright-sandbox";
-      RuntimeDirectoryMode = "0750";
-      RuntimeDirectoryPreserve = true;
       Environment = [
         "XDG_RUNTIME_DIR=/run/bright-sandbox"
         "HOME=/var/lib/bright-sandbox"
       ];
-      Delegate = true;
     };
   };
 in
@@ -265,7 +261,10 @@ in
 
     # Not the registry's RuntimeDirectory: a DynamicUser keeps that behind
     # /run/private (0700 root), where podman can't reach the session directories.
-    systemd.tmpfiles.rules = [ "d ${sandboxDirs} 0770 bright-sandbox bright-sandbox -" ];
+    systemd.tmpfiles.rules = [
+      "d /run/bright-sandbox 0750 bright-sandbox bright-sandbox -"
+      "d ${sandboxDirs} 0770 bright-sandbox bright-sandbox -"
+    ];
 
     virtualisation.podman.enable = true;
 
@@ -277,31 +276,44 @@ in
       subGidRanges = [ { startGid = 1879048192; count = 16777216; } ];
       home = "/var/lib/bright-sandbox";
       createHome = true;
+      # Rootless podman wants a real user session: its systemd cgroup manager
+      # needs the session's dbus and private socket, and logind only creates
+      # /run/user/$UID with a manager running from boot.
+      linger = true;
     };
     users.groups.bright-sandbox = { };
 
+    # podman's cgroup manager only engages when it finds the session bus; a
+    # delegated user manager lets it create container cgroups instead of
+    # falling back to writing under root-owned system.slice.
+    environment.etc."systemd/system/user@.service.d/50-bright-delegate.conf".text = ''
+      [Service]
+      Delegate=cpu cpuset io memory pids
+    '';
+
     # podman chmods a socket it creates to 0600, which would lock out the
     # registry; systemd creates it group-writable and hands it to podman.
-    systemd.sockets.bright-sandbox-podman = {
+    # ConditionUser: /etc/systemd/user units are seen by every user's manager.
+    systemd.user.sockets.bright-sandbox-podman = {
       description = "Socket for the rootless podman that runs Bright Factory agent sandboxes";
       wantedBy = [ "sockets.target" ];
+      unitConfig.ConditionUser = "bright-sandbox";
       listenStreams = [ sandboxSocket ];
       socketConfig = {
         SocketUser = "bright-sandbox";
         SocketGroup = "bright-sandbox";
         SocketMode = "0660";
-        DirectoryMode = "0750";
       };
     };
 
     # KillMode=process: containers outlive restarts of the API service.
-    systemd.services.bright-sandbox-podman = {
+    systemd.user.services.bright-sandbox-podman = {
       description = "Rootless podman for Bright Factory agent sandboxes";
-      wantedBy = [ "multi-user.target" ];
       requires = [ "bright-sandbox-podman.socket" ];
       after = [ "bright-sandbox-podman.socket" ];
+      unitConfig.ConditionUser = "bright-sandbox";
       inherit (sandboxUnit) path;
-      serviceConfig = sandboxUnit.serviceConfig // {
+      serviceConfig = {
         # Socket-activated: podman serves the socket systemd created, instead of
         # creating its own, so the group can use it.
         ExecStart = "${pkgs.podman}/bin/podman system service --time=0";
@@ -314,8 +326,6 @@ in
     systemd.services.bright-sandbox-images = {
       description = "Load the Bright Factory sandbox images";
       wantedBy = [ "multi-user.target" ];
-      after = [ "bright-sandbox-podman.service" ];
-      requires = [ "bright-sandbox-podman.service" ];
       inherit (sandboxUnit) path;
       serviceConfig = sandboxUnit.serviceConfig // {
         Type = "oneshot";
