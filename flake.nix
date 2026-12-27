@@ -102,7 +102,7 @@
 
         module =
           let
-            units = (nixpkgs.lib.nixosSystem {
+            osConfig = nixpkgs.lib.nixosSystem {
               inherit system;
               modules = [
                 self.nixosModules.default
@@ -121,12 +121,15 @@
                   system.stateVersion = "25.11";
                 }
               ];
-            }).config.systemd.units;
+            };
+            userUnits = osConfig.systemd.user.units;
           in
           pkgs.linkFarm "module" {
-            "bright-registry.service" = units."bright-registry.service".unit;
-            "bright-mcp-movies.service" = units."bright-mcp-movies.service".unit;
-            "bright-mcp-movies.socket" = units."bright-mcp-movies.socket".unit;
+            "bright-registry.service" = osConfig.systemd.units."bright-registry.service".unit;
+            "bright-mcp-movies.service" = osConfig.systemd.units."bright-mcp-movies.service".unit;
+            "bright-mcp-movies.socket" = osConfig.systemd.units."bright-mcp-movies.socket".unit;
+            "bright-sandbox-podman.service" = userUnits."bright-sandbox-podman.service".unit;
+            "bright-sandbox-podman.socket" = userUnits."bright-sandbox-podman.socket".unit;
           };
       };
 
