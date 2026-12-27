@@ -237,6 +237,51 @@ def test_tracing(tmp_path):
     assert cfg.tracing == config.TracingConfig(endpoint="http://phoenix/v1/traces")
 
 
+def test_tracing_gives_every_sandbox_a_route_to_the_traces(tmp_path):
+    # The route is the OTLP endpoint's origin, even with ui_url set: that's the address
+    # the registry itself already sends spans to, so it's the one the sandbox can reach.
+    cfg = load(
+        tmp_path,
+        '[tracing]\nendpoint = "http://127.0.0.1:6007/v1/traces"\nui_url = "http://big-guy:6006"\n'
+        + HARNESSES,
+    )
+    for harness in cfg.harnesses.values():
+        assert harness.sandbox.spec.upstreams["phoenix"].url == "http://127.0.0.1:6007"
+
+
+def test_the_route_is_an_origin_even_when_the_endpoint_has_no_port(tmp_path):
+    cfg = load(tmp_path, '[tracing]\nendpoint = "https://phoenix.example/v1/traces"\n' + HARNESSES)
+    assert cfg.harnesses["claude-code"].sandbox.spec.upstreams["phoenix"].url == (
+        "https://phoenix.example"
+    )
+
+
+def test_without_tracing_nothing_reaches_the_traces(tmp_path):
+    cfg = load(tmp_path, HARNESSES)
+    assert all("phoenix" not in h.sandbox.spec.upstreams for h in cfg.harnesses.values())
+
+
+def test_a_harness_keeps_its_own_phoenix_upstream(tmp_path):
+    cfg = load(
+        tmp_path,
+        """
+[tracing]
+endpoint = "http://phoenix/v1/traces"
+ui_url = "http://ui"
+
+[harness.dev]
+command = "c"
+
+[harness.dev.sandbox]
+image = "i"
+
+[harness.dev.sandbox.upstream.phoenix]
+url = "http://127.0.0.1:6007"
+""",
+    )
+    assert cfg.harnesses["dev"].sandbox.spec.upstreams["phoenix"].url == "http://127.0.0.1:6007"
+
+
 def test_models_expand_a_harness_into_one_entry_per_model(tmp_path):
     cfg = load(
         tmp_path,
