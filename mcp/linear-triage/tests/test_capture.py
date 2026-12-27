@@ -6,7 +6,7 @@ import httpx
 import pytest
 
 from linear_triage.client import LinearClient, LinearError
-from linear_triage.todos import capture, complete, start, update
+from linear_triage.todos import capture, capture_for_agent, complete, start, update
 
 TEAM = {
     "id": "team-1",
@@ -161,6 +161,98 @@ def test_capture_unknown_project_lists_open_ones():
 
     with pytest.raises(LinearError, match="open projects: Errands, Home"):
         capture(client, TEAM, "Buy stamps", project="Garden")
+
+
+AGENT_TEAM = {
+    **TEAM,
+    "labels": {
+        "nodes": [
+            *TEAM["labels"]["nodes"],
+            {"id": "label-agent-eligible", "name": "agent-eligible", "parent": None},
+        ]
+    },
+    "projects": {
+        "nodes": [
+            *TEAM["projects"]["nodes"],
+            {
+                "id": "project-bright-factory",
+                "name": "Bright Factory",
+                "description": "",
+                "status": {"type": "backlog"},
+            },
+        ]
+    },
+}
+
+
+def test_capture_for_agent_sets_project_label_and_status():
+    def handler(body):
+        assert "issueCreate" in body["query"]
+        return {
+            "data": {
+                "issueCreate": {
+                    "success": True,
+                    "issue": issue(
+                        "JAC-247",
+                        project={"name": "Bright Factory"},
+                        state={"name": "Todo", "type": "unstarted"},
+                        labels={"nodes": [{"name": "agent-eligible", "parent": None}]},
+                    ),
+                }
+            }
+        }
+
+    client, requests = linear(handler)
+
+    todo = capture_for_agent(
+        client,
+        AGENT_TEAM,
+        "Add a tool call",
+        description="Do it",
+        priority="high",
+        due_date="2026-12-31",
+    )
+
+    assert requests[0]["variables"]["input"] == {
+        "teamId": "team-1",
+        "title": "Add a tool call",
+        "projectId": "project-bright-factory",
+        "labelIds": ["label-agent-eligible"],
+        "stateId": "state-todo",
+        "description": "Do it",
+        "priority": 2,
+        "dueDate": "2026-12-31",
+    }
+    assert todo.identifier == "JAC-247"
+    assert todo.status == "Todo"
+    assert todo.project == "Bright Factory"
+
+
+def test_capture_for_agent_needs_the_agent_project():
+    team = {**AGENT_TEAM, "projects": {"nodes": TEAM["projects"]["nodes"]}}
+    client, _ = linear(lambda body: pytest.fail("no request expected"))
+
+    with pytest.raises(LinearError, match="no project named 'Bright Factory'"):
+        capture_for_agent(client, team, "Add a tool call")
+
+
+def test_capture_for_agent_needs_the_agent_label():
+    team = {**AGENT_TEAM, "labels": {"nodes": TEAM["labels"]["nodes"]}}
+    client, _ = linear(lambda body: pytest.fail("no request expected"))
+
+    with pytest.raises(LinearError, match="no Linear label 'agent-eligible'"):
+        capture_for_agent(client, team, "Add a tool call")
+
+
+def test_capture_for_agent_needs_the_agent_status():
+    team = {
+        **AGENT_TEAM,
+        "states": {"nodes": [s for s in TEAM["states"]["nodes"] if s["name"] != "Todo"]},
+    }
+    client, _ = linear(lambda body: pytest.fail("no request expected"))
+
+    with pytest.raises(LinearError, match="no status named 'Todo'"):
+        capture_for_agent(client, team, "Add a tool call")
 
 
 def test_open_issues_follows_pages():
