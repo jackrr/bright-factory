@@ -90,7 +90,7 @@ def create_app(
                     if app.private_key is None:
                         raise ValueError(f"harness {entry!r}'s GitHub App needs private_key_file")
                     apps[app.app_id] = GitHub(app.app_id, app.private_key, store)
-                repos[entry] = (apps[app.app_id], token.repo)
+                repos[entry] = (apps[app.app_id], token.repos)
             if repos:
                 reg.session_env = github_source.with_repo_tokens(reg.session_env, repos)
         reg.resume()

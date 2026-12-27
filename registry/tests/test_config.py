@@ -163,7 +163,7 @@ def test_the_repos_skills_load():
     assert "listening-inbox" in skills.load([root])
 
 
-def test_github_repo_per_harness_entry(tmp_path):
+def test_github_repos_per_harness_entry(tmp_path):
     cfg = load(
         tmp_path,
         """
@@ -173,11 +173,11 @@ app_id = 1
 [harness.dev]
 command = "claude-agent-acp"
 models = ["opus"]
-github_repo = "o/r"
+github_repos = ["o/r", "o/s"]
 sandbox = { image = "i" }
 """,
     )
-    assert cfg.github_repos == {"dev-opus": config.RepoToken("o/r")}
+    assert cfg.github_repos == {"dev-opus": config.RepoToken(("o/r", "o/s"))}
 
 
 def test_a_harness_app_of_its_own(tmp_path):
@@ -189,7 +189,7 @@ def test_a_harness_app_of_its_own(tmp_path):
 [harness.dev]
 command = "claude-agent-acp"
 sandbox = { image = "i" }
-github = { app_id = 7, repo = "o/r" }
+github = { app_id = 7, repos = ["o/r", "o/s"] }
 """
     )
     cfg = config.load(
@@ -200,21 +200,36 @@ github = { app_id = 7, repo = "o/r" }
         }
     )
     assert cfg.github is None
-    assert cfg.github_repos == {"dev": config.RepoToken("o/r", config.GitHubConfig(7, "PEM"))}
+    assert cfg.github_repos == {
+        "dev": config.RepoToken(("o/r", "o/s"), config.GitHubConfig(7, "PEM"))
+    }
 
 
-def test_a_harness_cannot_have_both_github_repo_and_an_app(tmp_path):
+def test_github_repos_must_be_a_non_empty_list_of_owner_name(tmp_path):
+    for repos in ["[]", '["o/r", "bad"]']:
+        with pytest.raises(ValueError, match="non-empty list of owner/name"):
+            load(
+                tmp_path,
+                f'[github]\napp_id = 1\n[harness.dev]\ncommand = "c"\n'
+                f"github_repos = {repos}\nsandbox = {{ image = \"i\" }}\n",
+            )
+
+
+def test_a_harness_cannot_have_both_github_repos_and_an_app(tmp_path):
     with pytest.raises(ValueError, match="both"):
         load(
             tmp_path,
-            '[github]\napp_id = 1\n[harness.dev]\ncommand = "c"\ngithub_repo = "o/r"\n'
-            'sandbox = { image = "i" }\ngithub = { app_id = 7, repo = "o/r" }\n',
+            '[github]\napp_id = 1\n[harness.dev]\ncommand = "c"\ngithub_repos = ["o/r"]\n'
+            'sandbox = { image = "i" }\ngithub = { app_id = 7, repos = ["o/r"] }\n',
         )
 
 
-def test_github_repo_needs_the_app(tmp_path):
+def test_github_repos_need_the_app(tmp_path):
     with pytest.raises(ValueError, match="no \\[github\\]"):
-        load(tmp_path, '[harness.dev]\ncommand = "c"\ngithub_repo = "o/r"\nsandbox = { image = "i" }\n')
+        load(
+            tmp_path,
+            '[harness.dev]\ncommand = "c"\ngithub_repos = ["o/r"]\nsandbox = { image = "i" }\n',
+        )
 
 
 def test_tracing(tmp_path):
