@@ -82,7 +82,7 @@ An optional field that has no value is left out. A field that is required but nu
 
 ## Sessions MCP server
 
-Agents orchestrate other agents through the registry's MCP server at `/mcp` (streamable HTTP, stateless). The registry hands it to every session it starts, as the `sessions` MCP server, with a bearer token scoped to that session. Point agents at it with `sessions_mcp_url` in the registry config.
+Agents orchestrate other agents through the registry's MCP server at `/mcp` (streamable HTTP, stateless). The registry hands it to every session it starts, as the `sessions` MCP server, with a bearer token scoped to that session. Its address defaults to the registry's own host and port; override it with `sessions_mcp_url` in the registry config.
 
 | Tool | Arguments | Returns |
 | --- | --- | --- |

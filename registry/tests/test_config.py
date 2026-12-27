@@ -130,7 +130,25 @@ sandbox = {{ image = "i" }}
 def test_skills_need_the_sessions_mcp_server(tmp_path):
     shared = skill(tmp_path / "shared", "inbox")
     with pytest.raises(ValueError, match="no sessions MCP server"):
-        load(tmp_path, f'skills = ["{shared}"]\n' + HARNESSES)
+        load(tmp_path, f'sessions_mcp_url = ""\nskills = ["{shared}"]\n' + HARNESSES)
+
+
+def test_sessions_mcp_url_defaults_to_the_registry_itself(tmp_path):
+    assert load(tmp_path, HARNESSES).harnesses["claude-code"].sessions_mcp_url == (
+        "http://127.0.0.1:8100/mcp"
+    )
+
+    path = tmp_path / "registry.toml"
+    path.write_text(HARNESSES)
+    cfg = config.load(
+        {
+            "BRIGHT_REGISTRY_CONFIG": str(path),
+            "STATE_DIRECTORY": str(tmp_path),
+            "BRIGHT_REGISTRY_HOST": "0.0.0.0",
+            "BRIGHT_REGISTRY_PORT": "9000",
+        }
+    )
+    assert cfg.harnesses["claude-code"].sessions_mcp_url == "http://127.0.0.1:9000/mcp"
 
 
 def test_a_skill_is_named_after_its_directory(tmp_path):
