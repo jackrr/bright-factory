@@ -20,7 +20,7 @@ Node and Playwright's Chromium, at this flake's nixpkgs), so the agent runs test
 
 ```nix
 services.bright-registry.sandbox.images.dev = bright-factory.lib.devSandboxImage pkgs {
-  packages = [ pkgs.claude-agent-acp pkgs.gh ];
+  packages = [ pkgs.opencode pkgs.gh ];
 };
 ```
 
@@ -56,21 +56,26 @@ what lets the new commits merge.
 
 ### 3. Harness
 
-Like `claude-code`, with its own image, the App's token and package registries:
+Like `opencode`, with its own image, the App's token and package registries, on the
+gateway's `local-fast` model:
 
 ```nix
 harness.dev = {
-  command = "claude-agent-acp";
+  command = "opencode";
+  args = [ "acp" ];
   instructions = builtins.readFile "${bright-factory}/agents/dev/dev.md";
   github = { app_id = <app-id>; repo = "jackrr/bright-factory"; };
-  env = harness.claude-code.env // {
+  env = harness.opencode.env // {
+    # the gateway provider config must list local-fast, which also limits what the
+    # sandbox's gateway upstream lets the agent call
+    OPENCODE_MODEL = "gateway/local-fast";
     # the App's bot, from `gh api users/<app-slug>%5Bbot%5D`
     GIT_AUTHOR_NAME = "<app-slug>[bot]";
     GIT_AUTHOR_EMAIL = "<bot-user-id>+<app-slug>[bot]@users.noreply.github.com";
     GIT_COMMITTER_NAME = "<app-slug>[bot]";
     GIT_COMMITTER_EMAIL = "<bot-user-id>+<app-slug>[bot]@users.noreply.github.com";
   };
-  sandbox = harness.claude-code.sandbox // {
+  sandbox = harness.opencode.sandbox // {
     image = "localhost/bright-dev:latest";
     allow = github.allow ++ [ "pypi.org" "files.pythonhosted.org" "registry.npmjs.org" ];
     credentials = github.credentials // {
@@ -84,9 +89,10 @@ harness.dev = {
 The token lasts an hour and is read when the agent starts, as for loops (see
 [Not yet](../../sandboxes/README.md#not-yet)): a session that runs longer loses GitHub access.
 
-The agent works unattended, so run it in a permission mode that doesn't prompt, as for the
-[loops](../../README.md#loops): the sandbox is its boundary. Otherwise every command it runs
-stops at `needs-me`.
+The agent works unattended. opencode's default permission policy lets it run shell commands
+and touch files outside its `cwd` without prompting, so it needs no permission mode; the
+sandbox is its boundary. Inheriting `harness.opencode.env` also keeps Code Mode off, so the
+sessions, Linear and GitHub tools reach the model directly.
 
 ## Loop on Linear tickets
 
