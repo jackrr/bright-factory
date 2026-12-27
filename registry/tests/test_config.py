@@ -307,3 +307,69 @@ basic = { username = "x-access-token", password = "{GH_TOKEN}" }
 def test_every_harness_is_sandboxed(tmp_path):
     with pytest.raises(ValueError, match="'host' has no sandbox"):
         load(tmp_path, '[harness.host]\ncommand = "other-acp"\n')
+
+
+def test_linear_source_defaults_and_environment_credentials(tmp_path):
+    path = tmp_path / "registry.toml"
+    path.write_text("[linear]\n")
+    cfg = config.load(
+        {
+            "BRIGHT_REGISTRY_CONFIG": str(path),
+            "STATE_DIRECTORY": str(tmp_path),
+            "LINEAR_CLIENT_ID": "client-id",
+            "LINEAR_CLIENT_SECRET": "client-secret",
+        }
+    )
+
+    assert cfg.linear == config.LinearConfig(
+        "client-id", "client-secret", "JAC", "agent-eligible", "Todo", 300
+    )
+
+
+def test_linear_source_settings_files_and_credentials(tmp_path):
+    (tmp_path / "id").write_text("file-id\n")
+    (tmp_path / "secret").write_text("file-secret\n")
+    path = tmp_path / "registry.toml"
+    path.write_text(
+        f"""
+[linear]
+client_id_file = "{tmp_path / "id"}"
+client_secret_file = "{tmp_path / "secret"}"
+team_key = "ENG"
+label = "dev-agent"
+status = "Ready"
+poll_interval = 60
+"""
+    )
+    cfg = config.load(
+        {
+            "BRIGHT_REGISTRY_CONFIG": str(path),
+            "STATE_DIRECTORY": str(tmp_path),
+            "LINEAR_CLIENT_ID": "env-id",
+            "LINEAR_CLIENT_SECRET": "env-secret",
+        }
+    )
+
+    assert cfg.linear == config.LinearConfig(
+        "file-id", "file-secret", "ENG", "dev-agent", "Ready", 60
+    )
+
+
+def test_linear_source_reads_systemd_credentials(tmp_path):
+    creds = tmp_path / "creds"
+    creds.mkdir()
+    (creds / "LINEAR_CLIENT_ID").write_text("cred-id\n")
+    (creds / "LINEAR_CLIENT_SECRET").write_text("cred-secret\n")
+    path = tmp_path / "registry.toml"
+    path.write_text("[linear]\n")
+    cfg = config.load(
+        {
+            "BRIGHT_REGISTRY_CONFIG": str(path),
+            "STATE_DIRECTORY": str(tmp_path),
+            "CREDENTIALS_DIRECTORY": str(creds),
+            "LINEAR_CLIENT_ID": "env-id",
+            "LINEAR_CLIENT_SECRET": "env-secret",
+        }
+    )
+
+    assert (cfg.linear.client_id, cfg.linear.client_secret) == ("cred-id", "cred-secret")

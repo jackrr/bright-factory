@@ -1,0 +1,25 @@
+# The dev agent's Linear loop: starts a dev session for each unblocked issue in Todo
+# status labelled agent-eligible, as the [linear] source finds them, at most two at a
+# time. Seed it as a [loop.dev-linear] in the registry config, e.g. in Nix:
+#   settings.loop.dev-linear = builtins.fromTOML (builtins.readFile ".../agents/dev-linear.toml");
+# Seeded, it changes only here: agents cannot edit or delete it.
+
+source = "linear"
+harness = "dev"
+max_concurrent = 2
+
+prompt = '''
+You are the dev agent. Work on the Linear issue in the event below and open a pull request
+for it, following your instructions.
+
+The issue's identifier is the work item's key: use it in the branch name and mention it in
+the pull request title or description. Read the issue with the linear-triage tools if its
+description here is incomplete. Do not work on any other issue.
+
+When you are done, post the pull request with share_link (`kind` `github-pr`); this session
+has no parent to report to.
+'''
+
+[[triggers]]
+event = "issue.eligible"
+dedup = "{identifier}"

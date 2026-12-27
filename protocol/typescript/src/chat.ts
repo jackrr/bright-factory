@@ -173,6 +173,10 @@ export interface Loop {
    */
   harness: string | null;
   model: string | null;
+  /**
+   * At most this many sessions the loop started may run a turn at once; null means no cap.
+   */
+  max_concurrent?: number | null;
   enabled: boolean;
   /**
    * Set in the registry config, which alone can change or delete it.

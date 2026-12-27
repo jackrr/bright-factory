@@ -132,6 +132,10 @@
           "description": "Null means the registry's default harness."
         },
         "model": { "type": ["string", "null"] },
+        "max_concurrent": {
+          "type": ["integer", "null"],
+          "description": "At most this many sessions the loop started may run a turn at once; null means no cap."
+        },
         "enabled": { "type": "boolean" },
         "seeded": {
           "type": "boolean",
