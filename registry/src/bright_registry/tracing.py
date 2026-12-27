@@ -1,6 +1,7 @@
-"""OTel spans for sessions. Each session is one trace: its id is the session's
-trace_id, and its root span, the create_agent span, has an id derived from it, so any
-span of the session can be parented without storing span ids."""
+"""OTel spans for sessions. Each turn is one trace: the session's trace_id names its
+latest turn's trace, and a turn's root span, its invoke_agent span, has an id derived
+from the trace's id, so any span of the turn can be parented without storing span ids.
+Phoenix puts the traces of one session together by their session.id attribute."""
 
 import secrets
 import uuid
@@ -16,7 +17,15 @@ from opentelemetry.sdk.resources import Resource
 from opentelemetry.sdk.trace import TracerProvider
 from opentelemetry.sdk.trace.export import BatchSpanProcessor
 from opentelemetry.sdk.trace.id_generator import RandomIdGenerator
-from opentelemetry.trace import Link, NonRecordingSpan, Span, SpanContext, SpanKind, TraceFlags
+from opentelemetry.trace import (
+    Link,
+    NonRecordingSpan,
+    Span,
+    SpanContext,
+    SpanKind,
+    TraceFlags,
+    format_trace_id,
+)
 from opentelemetry.trace.propagation.tracecontext import TraceContextTextMapPropagator
 
 tracer = trace.get_tracer("bright_registry")
@@ -65,11 +74,18 @@ def question_span_id(question_id: str) -> int:
 
 
 def remote(trace_id: str | None, span_id: int) -> Context:
-    """A context whose parent is the span span_id of trace trace_id."""
+    """A context whose parent is the span span_id of trace trace_id. The flags match
+    what the span itself carries: our trace ids are random, so the random-trace-id
+    bit is set, and spans under the phantom inherit it."""
     if trace_id is None:
         return Context()
     span = NonRecordingSpan(
-        SpanContext(int(trace_id, 16), span_id, True, TraceFlags(TraceFlags.SAMPLED))
+        SpanContext(
+            int(trace_id, 16),
+            span_id,
+            True,
+            TraceFlags(TraceFlags.SAMPLED | TraceFlags.RANDOM_TRACE_ID),
+        )
     )
     return trace.set_span_in_context(span, Context())
 
@@ -136,22 +152,12 @@ def session_attributes(s: Session) -> dict:
     return {k: v for k, v in attrs.items() if v is not None}
 
 
-def start_session(s: Session) -> None:
-    """Records the session's root span. When a span spawned the session, the root
-    links back to it and the spawning span notes the new session."""
-    links = current_links()
-    trace.get_current_span().add_event(
-        "session created", {"session.id": s.id, "bright.session.trace_id": s.trace_id}
-    )
-    start(
-        f"create_agent {s.harness}",
-        Context(),
-        trace_id=s.trace_id,
-        span_id=root_span_id(s.trace_id),
-        links=links,
-        attributes={
-            **session_attributes(s),
-            "gen_ai.operation.name": "create_agent",
-            "openinference.span.kind": "AGENT",
-        },
-    ).end()
+def session_created(s: Session) -> None:
+    """Notes a new session on the span that spawned it, if any. The session has no
+    trace yet: each of its turns starts one, rooted at its invoke_agent span."""
+    trace.get_current_span().add_event("session created", {"session.id": s.id})
+
+
+def span_trace_id(span: Span) -> str:
+    """The trace a span belongs to, as hex."""
+    return format_trace_id(span.get_span_context().trace_id)

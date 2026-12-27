@@ -181,12 +181,11 @@ class Registry:
             harness=harness,
             sandbox=sandbox,
             model=model,
-            trace_id=tracing.new_trace_id(),
             status="idle",
             created_at=now(),
         )
         self.store.insert_session(s)
-        tracing.start_session(s)
+        tracing.session_created(s)
         self.bus.publish(SessionEvent(type="session", session=s))
         if task:
             self._deliver(s.id, task, sender_id=caller)
@@ -253,7 +252,8 @@ class Registry:
                 "bright.question.target_id": target or "me",
                 "input.value": text,
             },
-        ):
+        ) as span:
+            self.store.set_question_trace_id(question.id, tracing.span_trace_id(span))
             self._append(asker_id, "agent", [part], sender_id=asker_id)
             if target is not ME:
                 self._deliver(target, [part], sender_id=asker_id)
@@ -283,7 +283,10 @@ class Registry:
         with tracing.span(
             "question answered",
             tracing.remote(
-                self.session(q.asker_id).trace_id, tracing.question_span_id(question_id)
+                # The question's own trace, so the answer joins its span; the asker's
+                # latest turn's trace for questions from before trace ids were stored.
+                q.trace_id or self.session(q.asker_id).trace_id,
+                tracing.question_span_id(question_id),
             ),
             links=tracing.current_links(),
             attributes={
@@ -388,7 +391,8 @@ class Registry:
 
     def trace_context(self, session_id: str) -> context.Context:
         """Where a span of the session's work belongs: under the current span if that
-        is in the session's trace, else under its running turn, else under its root."""
+        is in the session's trace, else under its running turn, else under its latest
+        turn's root."""
         s = self.session(session_id)
         if tracing.in_trace(s.trace_id):
             return context.get_current()
@@ -401,34 +405,31 @@ class Registry:
             )
 
     async def _run(self, session_id: str, woken_by: Sequence[Link]) -> None:
+        """Runs the session's mailbox: each batch of mail is one turn, its own trace.
+        The wake's links go on the first turn's root span."""
+        links = woken_by
+        note: str | None = None
         try:
-            s = self.session(session_id)
-            with tracing.span(
-                "session woken",
-                tracing.session_root(s.trace_id),
-                links=woken_by,
-                attributes=tracing.session_attributes(s),
-            ):
-                note = None
-                while True:
-                    ids, events = self.store.take_mailbox(session_id)
-                    if not ids:
-                        return
-                    for e in events:
-                        self.bus.publish(message_event(e.seq, e.message))
-                    self._set_status(session_id, "working")
-                    try:
-                        await self._turn(session_id, [e.message for e in events], note)
-                    except asyncio.CancelledError:
-                        raise
-                    except Exception:
-                        log.exception("turn failed for session %s", session_id)
-                        self.store.ack_mailbox(ids)
-                        self._set_status(session_id, "failed")
-                        return
+            while True:
+                ids, events = self.store.take_mailbox(session_id)
+                if not ids:
+                    return
+                for e in events:
+                    self.bus.publish(message_event(e.seq, e.message))
+                self._set_status(session_id, "working")
+                try:
+                    await self._turn(session_id, [e.message for e in events], note, links)
+                except asyncio.CancelledError:
+                    raise
+                except Exception:
+                    log.exception("turn failed for session %s", session_id)
                     self.store.ack_mailbox(ids)
-                    note = INTERRUPTED if session_id in self._halted else QUEUED
-                    self._halted.discard(session_id)
+                    self._set_status(session_id, "failed")
+                    return
+                self.store.ack_mailbox(ids)
+                note = INTERRUPTED if session_id in self._halted else QUEUED
+                self._halted.discard(session_id)
+                links = ()
         finally:
             del self._turns[session_id]
             if self.on_turn_end is not None:
@@ -441,8 +442,17 @@ class Registry:
                 self._settle(session_id)
 
     async def _turn(
-        self, session_id: str, prompt: list[Message], note: str | None = None
+        self,
+        session_id: str,
+        prompt: list[Message],
+        note: str | None = None,
+        links: Sequence[Link] = (),
     ) -> None:
+        """One turn is its own trace, rooted at its invoke_agent span carrying the
+        prompt and the replies, so Phoenix's turns view shows every turn with its
+        input and output. The session's trace_id names its latest turn's trace."""
+        trace_id = tracing.new_trace_id()
+        self.store.set_trace_id(session_id, trace_id)
         session = self.session(session_id)
         prompt_ids = {m.id for m in prompt}
         replies: list[str] = []
@@ -478,7 +488,10 @@ class Registry:
         )
         with tracing.span(
             f"invoke_agent {session.harness}",
-            context.get_current(),
+            context.Context(),
+            trace_id=trace_id,
+            span_id=tracing.root_span_id(trace_id),
+            links=links,
             attributes={
                 **tracing.session_attributes(session),
                 "gen_ai.operation.name": "invoke_agent",

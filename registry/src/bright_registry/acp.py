@@ -116,7 +116,7 @@ class _Agent:
     acp_session_id: str
     egress: Egress
     root: str | None
-    """The session's root span, as a traceparent; None without tracing."""
+    """The session's latest turn's root span, as a traceparent; None without tracing."""
 
     def point(self, traceparent: str | None) -> None:
         """Files the agent's MCP requests under this span from now on, else the root."""
@@ -147,6 +147,10 @@ class AcpHarness:
     async def run_turn(self, turn: Turn) -> None:
         self._unprompted[turn.session.id] = False
         agent = self._agents.get(turn.session.id)
+        if agent is not None:
+            # Each turn is its own trace: point the agent's egress at this turn's root.
+            agent.root = _traceparent(turn.session)
+            agent.point(None)
         fresh = False
         replay: list[Message] = []
         if agent is None:
@@ -413,9 +417,9 @@ def _traceparent(session: Session) -> str | None:
 
 
 def _trace_env(env: dict[str, str], session: Session) -> dict[str, str]:
-    """Hands the session's trace to the agent process, so the model gateway files its
-    spans under the session's root: TRACEPARENT for agents that read it, and the header
-    itself for Claude Code's requests."""
+    """Hands the session's latest turn's trace to the agent process, so the model
+    gateway files its spans under the turn's root: TRACEPARENT for agents that read
+    it, and the header itself for Claude Code's requests."""
     traceparent = _traceparent(session)
     if traceparent is None:
         return env

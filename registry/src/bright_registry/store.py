@@ -49,7 +49,8 @@ CREATE TABLE IF NOT EXISTS questions (
   text TEXT NOT NULL,
   answer TEXT,
   created_at TEXT NOT NULL,
-  answered_at TEXT
+  answered_at TEXT,
+  trace_id TEXT
 );
 CREATE INDEX IF NOT EXISTS questions_target ON questions(target_id) WHERE answer IS NULL;
 CREATE INDEX IF NOT EXISTS questions_asker ON questions(asker_id) WHERE answer IS NULL;
@@ -105,6 +106,8 @@ class Question:
     target_id: str | None
     text: str
     answer: str | None
+    trace_id: str | None = None
+    """The trace of the question's span, so its answer can be filed under it."""
 
 
 @dataclass(frozen=True)
@@ -140,6 +143,9 @@ class Store:
         columns = {r["name"] for r in self.db.execute("PRAGMA table_info(loop_runs)")}
         if "concurrency" not in columns:
             self.db.execute("ALTER TABLE loop_runs ADD COLUMN concurrency TEXT")
+        columns = {r["name"] for r in self.db.execute("PRAGMA table_info(questions)")}
+        if "trace_id" not in columns:
+            self.db.execute("ALTER TABLE questions ADD COLUMN trace_id TEXT")
 
     def close(self) -> None:
         self.db.close()
@@ -191,6 +197,12 @@ class Store:
     def set_status(self, session_id: str, status: str) -> None:
         self.db.execute(
             "UPDATE sessions SET status = ? WHERE id = ?", (status, session_id)
+        )
+
+    def set_trace_id(self, session_id: str, trace_id: str) -> None:
+        """Points the session at its latest turn's trace."""
+        self.db.execute(
+            "UPDATE sessions SET trace_id = ? WHERE id = ?", (trace_id, session_id)
         )
 
     def agent_session_id(self, session_id: str) -> str | None:
@@ -274,14 +286,14 @@ class Store:
 
     def get_question(self, question_id: str) -> Question | None:
         row = self.db.execute(
-            "SELECT id, asker_id, target_id, text, answer FROM questions WHERE id = ?",
+            "SELECT id, asker_id, target_id, text, answer, trace_id FROM questions WHERE id = ?",
             (question_id,),
         ).fetchone()
         return row and Question(*row)
 
     def open_questions_for(self, target_id: str) -> list[Question]:
         rows = self.db.execute(
-            "SELECT id, asker_id, target_id, text, answer FROM questions "
+            "SELECT id, asker_id, target_id, text, answer, trace_id FROM questions "
             "WHERE target_id = ? AND answer IS NULL ORDER BY created_at",
             (target_id,),
         )
@@ -289,11 +301,16 @@ class Store:
 
     def open_questions_from(self, asker_id: str) -> list[Question]:
         rows = self.db.execute(
-            "SELECT id, asker_id, target_id, text, answer FROM questions "
+            "SELECT id, asker_id, target_id, text, answer, trace_id FROM questions "
             "WHERE asker_id = ? AND answer IS NULL ORDER BY created_at",
             (asker_id,),
         )
         return [Question(*r) for r in rows]
+
+    def set_question_trace_id(self, question_id: str, trace_id: str) -> None:
+        self.db.execute(
+            "UPDATE questions SET trace_id = ? WHERE id = ?", (trace_id, question_id)
+        )
 
     def retarget_question(self, question_id: str, target_id: str | None) -> None:
         self.db.execute(
