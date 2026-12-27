@@ -80,6 +80,9 @@ class Registry:
         self._halted: set[str] = set()
         self.session_env: Callable[[Session], Awaitable[Mapping[str, str]]] = no_env
         """Variables for a session's agent process beyond its harness's own."""
+        self.on_turn_end: Callable[[str], None] | None = None
+        """Called with a session's id once its turn task has finished, so others can
+        react to it no longer being busy."""
         self.skills: Mapping[str, Mapping[str, Skill]] = {}
         """Each harness's skills, by name."""
 
@@ -428,6 +431,8 @@ class Registry:
                     self._halted.discard(session_id)
         finally:
             del self._turns[session_id]
+            if self.on_turn_end is not None:
+                self.on_turn_end(session_id)
             self._halted.discard(session_id)
             s = self.session(session_id)
             if s.status.root in CLOSED:

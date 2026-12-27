@@ -1,3 +1,4 @@
+import asyncio
 import json
 import sqlite3
 import tomllib
@@ -136,7 +137,60 @@ async def test_concurrency_key_runs_one_open_session_at_a_time(loops):
     assert len(loops.handle(event(type="comment", id="c2", body="/review", number="8"))) == 1
 
     await loops.registry.idle()
+    assert loops.store.has_loop_run("review", "c1")
     assert len(loops.handle(event(type="comment", id="c3", body="/review"))) == 1
+
+
+async def test_an_update_during_a_review_is_reviewed_after_it(loops, harness):
+    """JAC-241: a /review comment landing while the PR's review runs used to be
+    dropped; it now waits and gets its own review once the review's turn ends."""
+    loops.save(
+        REVIEW.model_copy(
+            update={
+                "triggers": [
+                    t.model_copy(update={"concurrency": "{repo}#{number}"})
+                    for t in REVIEW.triggers
+                ]
+            }
+        )
+    )
+    (first,) = loops.handle(event(id="a", draft="false"))
+    assert loops.handle(event(type="comment", id="c1", body="/review")) == []
+
+    await loops.registry.idle()
+
+    runs = dict(loops.store.loop_runs("review", 10))
+    assert runs["c1"] != first.id
+    (prompt,) = harness.prompts(runs["c1"])[0]
+    assert "/review" in prompt
+
+
+async def test_events_deferred_before_close_wait_for_the_next_start(loops, harness):
+    loops.save(
+        REVIEW.model_copy(
+            update={
+                "triggers": [
+                    t.model_copy(update={"concurrency": "{repo}#{number}"})
+                    for t in REVIEW.triggers
+                ]
+            }
+        )
+    )
+    gate = asyncio.Event()
+    (first,) = loops.handle(event(id="a", draft="false"))
+    harness.behavior[first.id] = lambda turn: gate.wait()
+    assert loops.handle(event(type="comment", id="c1", body="/review")) == []
+
+    await loops.aclose()
+    gate.set()
+    await loops.registry.idle()
+    assert loops.store.has_loop_run("review", "c1") is False
+    assert [name for _, name, _ in loops.store.pending()] == ["review"]
+
+    restarted = Loops(loops.registry, {"fake": FakeSource()})
+    restarted.start()
+    await loops.registry.idle()
+    assert loops.store.has_loop_run("review", "c1")
 
 
 def test_store_adds_the_concurrency_column_to_old_loop_runs(tmp_path):
@@ -152,7 +206,7 @@ async def test_max_concurrent_caps_the_loops_running_sessions(loops):
     assert len(loops.handle(event(id="a", draft="false", number="1"))) == 1
     assert loops.handle(event(id="b", draft="false", number="2")) == []
     await loops.registry.idle()
-    assert len(loops.handle(event(id="b", draft="false", number="2"))) == 1
+    assert loops.store.has_loop_run("review", "o/r#2")
 
 
 async def test_max_concurrent_two_runs_two_sessions_at_once(loops):
@@ -161,6 +215,7 @@ async def test_max_concurrent_two_runs_two_sessions_at_once(loops):
     assert len(loops.handle(event(id="b", draft="false", number="2"))) == 1
     assert loops.handle(event(id="c", draft="false", number="3")) == []
     await loops.registry.idle()
+    assert loops.store.has_loop_run("review", "o/r#3")
 
 
 def test_max_concurrent_must_be_positive():

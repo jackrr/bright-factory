@@ -135,7 +135,9 @@ class Loops:
         self.registry = registry
         self.sources = sources
         self._tasks: list[asyncio.Task] = []
+        self._closing = False
         registry.session_env = self.session_env
+        registry.on_turn_end = self._on_turn_end
 
     @property
     def store(self) -> Store:
@@ -145,8 +147,10 @@ class Loops:
         self._tasks = [
             asyncio.create_task(source.run(self.handle)) for source in self.sources.values()
         ]
+        self._replay()
 
     async def aclose(self) -> None:
+        self._closing = True
         for task in self._tasks:
             task.cancel()
         await asyncio.gather(*self._tasks, return_exceptions=True)
@@ -188,36 +192,72 @@ class Loops:
             loop = Loop.model_validate_json(definition)
             if not loop.enabled or loop.source != event.source or event.at < created_at:
                 continue
-            trigger = next((t for t in loop.triggers if _matches(t, event)), None)
-            if trigger is None:
-                continue
-            fields = _Blank(event.fields)
-            key = trigger.dedup.format_map(fields)
-            if self.store.has_loop_run(loop.name, key, loop.rerun_when_archived):
-                continue
-            if loop.max_concurrent is not None and sum(
-                map(self.registry.busy, self.store.loop_sessions(loop.name))
-            ) >= loop.max_concurrent:
-                continue
-            concurrency = trigger.concurrency and trigger.concurrency.format_map(fields)
-            if concurrency and any(
-                map(self.registry.busy, self.store.loop_run_sessions(loop.name, concurrency))
-            ):
-                continue
-            try:
-                s = self.registry.create_session(
-                    ME,
-                    harness=loop.harness or self.registry.default_harness,
-                    origin="loop",
-                    model=loop.model,
-                    task=[TextPart(type="text", text=_task(loop, event))],
-                )
-            except RegistryError:
-                log.exception("loop %s could not start a session", loop.name)
-                continue
-            self.store.insert_loop_run(loop.name, key, s.id, event.to_json(), concurrency)
-            started.append(s)
+            if (s := self._start(loop, event, created_at)) is not None:
+                started.append(s)
         return started
+
+    def _start(self, loop: Loop, event: SourceEvent, created_at: datetime) -> Session | None:
+        """Starts a session for the event if a trigger matches and nothing blocks it.
+        A blocked event is deferred rather than dropped: it runs when a turn ends,
+        or at the next start, by then the block may be gone."""
+        trigger = next((t for t in loop.triggers if _matches(t, event)), None)
+        if trigger is None:
+            return None
+        fields = _Blank(event.fields)
+        key = trigger.dedup.format_map(fields)
+        if self.store.has_loop_run(loop.name, key, loop.rerun_when_archived):
+            return None
+        if loop.max_concurrent is not None and sum(
+            map(self.registry.busy, self.store.loop_sessions(loop.name))
+        ) >= loop.max_concurrent:
+            self._defer(loop.name, event, key)
+            return None
+        concurrency = trigger.concurrency and trigger.concurrency.format_map(fields)
+        if concurrency and any(
+            map(self.registry.busy, self.store.loop_run_sessions(loop.name, concurrency))
+        ):
+            self._defer(loop.name, event, key)
+            return None
+        try:
+            s = self.registry.create_session(
+                ME,
+                harness=loop.harness or self.registry.default_harness,
+                origin="loop",
+                model=loop.model,
+                task=[TextPart(type="text", text=_task(loop, event))],
+            )
+        except RegistryError:
+            log.exception("loop %s could not start a session", loop.name)
+            return None
+        self.store.insert_loop_run(loop.name, key, s.id, event.to_json(), concurrency)
+        return s
+
+    def _defer(self, loop: str, event: SourceEvent, key: str) -> None:
+        self.store.insert_pending(loop, event.to_json())
+        log.info(
+            "loop %s defers event %s (key %s) while its sessions are busy",
+            loop,
+            event.fields.get("id"),
+            key,
+        )
+
+    def _on_turn_end(self, session_id: str) -> None:
+        """A session's turn is over, so whatever blocked on it may run now."""
+        if not self._closing:
+            self._replay()
+
+    def _replay(self) -> None:
+        """Runs the deferred events, oldest first. Each is taken out before its
+        loop tries it again, so a still-blocked one is deferred anew, not kept twice."""
+        for pending_id, name, raw in self.store.pending():
+            self.store.delete_pending(pending_id)
+            row = self.store.get_loop(name)
+            if row is None:
+                continue
+            loop = Loop.model_validate_json(row[0])
+            event = SourceEvent.from_json(raw)
+            if loop.enabled and loop.source == event.source and event.at >= row[1]:
+                self._start(loop, event, row[1])
 
     async def session_env(self, session: Session) -> Mapping[str, str]:
         raw = self.store.loop_run_event(session.id)
