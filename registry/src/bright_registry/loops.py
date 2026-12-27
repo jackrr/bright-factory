@@ -51,6 +51,11 @@ class Loop(BaseModel):
         description="At most this many sessions the loop started may run a turn at once; "
         "None means no cap.",
     )
+    rerun_when_archived: bool = Field(
+        default=False,
+        description="Archiving a session the loop started frees its dedup key, so the next "
+        "event for it starts another session.",
+    )
     enabled: bool = True
 
 
@@ -188,7 +193,7 @@ class Loops:
                 continue
             fields = _Blank(event.fields)
             key = trigger.dedup.format_map(fields)
-            if self.store.has_loop_run(loop.name, key):
+            if self.store.has_loop_run(loop.name, key, loop.rerun_when_archived):
                 continue
             if loop.max_concurrent is not None and sum(
                 map(self.registry.busy, self.store.loop_sessions(loop.name))

@@ -1,12 +1,14 @@
 # The dev agent's Linear loop: starts a dev session for each unblocked issue in Todo
 # status labelled agent-eligible, as the [linear] source finds them, at most two at a
-# time. Seed it as a [loop.dev-linear] in the registry config, e.g. in Nix:
+# time. Archiving its session frees the ticket, so the next poll starts it again.
+# Seed it as a [loop.dev-linear] in the registry config, e.g. in Nix:
 #   settings.loop.dev-linear = builtins.fromTOML (builtins.readFile ".../agents/dev-linear.toml");
 # Seeded, it changes only here: agents cannot edit or delete it.
 
 source = "linear"
 harness = "dev"
 max_concurrent = 2
+rerun_when_archived = true
 
 prompt = '''
 You are the dev agent working on Jack's Bright Factory repository, `jackrr/bright-factory`.
