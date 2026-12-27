@@ -110,7 +110,6 @@ in
       type = settingsFormat.type;
       default = { };
       example = {
-        sessions_mcp_url = "http://127.0.0.1:8100/mcp";
         default_harness = "claude-code";
         harness.claude-code.command = "claude-agent-acp";
       };

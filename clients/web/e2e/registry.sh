@@ -15,6 +15,7 @@ EOF
 chmod +x "$state/podman.sh"
 cat >"$state/registry.toml" <<EOF
 db = "$state/registry.db"
+sessions_mcp_url = ""
 
 [sandbox]
 podman = "$state/podman.sh"

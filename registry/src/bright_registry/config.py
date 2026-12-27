@@ -61,7 +61,7 @@ def load(env: dict[str, str] = os.environ) -> Config:
     """Reads the TOML file named by BRIGHT_REGISTRY_CONFIG:
 
     db = "/var/lib/bright-registry/registry.db"
-    sessions_mcp_url = "http://127.0.0.1:8100/mcp"
+    sessions_mcp_url = "http://127.0.0.1:8100/mcp"  # default: this registry's own /mcp
     web_url = "https://bright.example"  # the browser client, for push deep links
     web_root = "/path/to/clients/web/dist"  # the built browser client, served at /
     default_harness = "claude-code-sonnet"  # default: the first [harness.*] entry
@@ -153,7 +153,7 @@ def load(env: dict[str, str] = os.environ) -> Config:
     path = env.get("BRIGHT_REGISTRY_CONFIG")
     raw = tomllib.loads(Path(path).read_text()) if path else {}
     state_dir = Path(env.get("STATE_DIRECTORY", "."))
-    mcp_url = raw.get("sessions_mcp_url")
+    mcp_url = raw.get("sessions_mcp_url", _sessions_mcp_url(env))
     mcp_servers = [
         McpServer(name, m["url"], m.get("headers", {}), m.get("socket"))
         for name, m in raw.get("mcp", {}).items()
@@ -207,6 +207,16 @@ def load(env: dict[str, str] = os.environ) -> Config:
         github_repos=github_repos,
         skills=harness_skills,
     )
+
+
+def _sessions_mcp_url(env: dict[str, str]) -> str:
+    host = env.get("BRIGHT_REGISTRY_HOST", "127.0.0.1")
+    if host in ("", "0.0.0.0", "::"):
+        host = "127.0.0.1"
+    elif ":" in host and not host.startswith("["):
+        host = f"[{host}]"
+    port = env.get("BRIGHT_REGISTRY_PORT", "8100")
+    return f"http://{host}:{port}/mcp"
 
 
 def _podman(raw: dict, env: dict[str, str], state_dir: Path) -> Podman:
