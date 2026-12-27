@@ -46,7 +46,7 @@ class LinearConfig:
 
 @dataclass
 class RepoToken:
-    repo: str
+    repos: tuple[str, ...]
     app: GitHubConfig | None = None
     """None: the [github] App."""
 
@@ -64,7 +64,7 @@ class Config:
     web_url: str | None = None
     web_root: Path | None = None
     github_repos: dict[str, RepoToken] = field(default_factory=dict)
-    """The repository, and App, each harness entry's sessions get a GitHub App token for."""
+    """The repositories, and App, each harness entry's sessions get a GitHub App token for."""
     skills: dict[str, dict[str, Skill]] = field(default_factory=dict)
     """Each harness entry's skills, by name."""
 
@@ -88,14 +88,14 @@ def load(env: dict[str, str] = os.environ) -> Config:
     model_env = "ANTHROPIC_MODEL"  # the variable that names each entry's model; this is the default
     instructions = "..."  # given to this harness's agents after the top-level instructions
     skills = ["/path/to/skills"]  # this harness's agents' skills, after the top-level ones
-    github_repo = "owner/name"  # its sessions get GH_TOKEN, the [github] App's token for
-                                # this repository, as loop sessions do for their event's
+    github_repos = ["owner/name"]  # its sessions get GH_TOKEN, the [github] App's token for
+                                   # these repositories, as loop sessions do for their event's
 
-    [harness.claude-code.github]  # instead of github_repo: the token is this App's
+    [harness.claude-code.github]  # instead of github_repos: the token is this App's
     app_id = 654321
     private_key_file = "/run/secrets/dev-app.pem"  # default:
                                                    # $CREDENTIALS_DIRECTORY/github-{harness}-app-key
-    repo = "owner/name"
+    repos = ["owner/name"]
 
     [harness.claude-code.sandbox]  # required: each session's agent runs in a podman
                                    # container of its own; see sandboxes/README.md
@@ -284,16 +284,26 @@ def _telegram(raw: dict, env: dict[str, str]) -> TelegramConfig:
 
 def _repo_token(name: str, h: dict, main_app: bool, env: dict[str, str]) -> RepoToken | None:
     if "github" in h:
-        if "github_repo" in h:
-            raise ValueError(f"harness {name!r} has both github_repo and [github]")
+        if "github_repos" in h:
+            raise ValueError(f"harness {name!r} has both github_repos and [github]")
         g = h["github"]
         key = _secret(g.get("private_key_file"), f"github-{name}-app-key", env)
-        return RepoToken(g["repo"], GitHubConfig(int(g["app_id"]), key))
-    if "github_repo" in h:
+        return RepoToken(_repos(name, g.get("repos")), GitHubConfig(int(g["app_id"]), key))
+    if "github_repos" in h:
         if not main_app:
-            raise ValueError(f"harness {name!r} has a github_repo but there is no [github]")
-        return RepoToken(h["github_repo"])
+            raise ValueError(f"harness {name!r} has a github_repos but there is no [github]")
+        return RepoToken(_repos(name, h["github_repos"]))
     return None
+
+
+def _repos(name: str, repos: object) -> tuple[str, ...]:
+    if (
+        not isinstance(repos, list)
+        or not repos
+        or not all(isinstance(r, str) and r.count("/") == 1 and all(r.split("/")) for r in repos)
+    ):
+        raise ValueError(f"harness {name!r} github repos must be a non-empty list of owner/name")
+    return tuple(repos)
 
 
 def _github(raw: dict, env: dict[str, str]) -> GitHubConfig:

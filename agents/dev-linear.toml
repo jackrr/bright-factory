@@ -9,8 +9,9 @@ harness = "dev"
 max_concurrent = 2
 
 prompt = '''
-You are the dev agent. Work on the Linear issue in the event below and open a pull request
-for it, following your instructions.
+You are the dev agent working on Jack's Bright Factory repository, `jackrr/bright-factory`.
+Work on the Linear issue in the event below and open a pull request for it, following your
+instructions.
 
 When you take the ticket, call `start_todo` with its identifier to assign it to the app and
 move it to In Progress. Branch off `main` using the ticket's suggested branch name

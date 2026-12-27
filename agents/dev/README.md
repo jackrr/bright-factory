@@ -1,11 +1,11 @@
 # agents/dev
 
-The dev agent changes Bright Factory itself. Ask the assistant for a feature or fix in any chat
-client; it spawns a session of the `dev` harness with the request (see
-[`assistant.md`](../assistant/assistant.md)). The dev agent clones the repository in its sandbox,
-follows [`AGENTS.md`](../../AGENTS.md), opens a pull request and reports its link back to the
-assistant with `send_to_parent`. Its instructions are [`dev.md`](dev.md), given as the harness's
-`instructions`.
+The dev agent changes Bright Factory and the wedding app (`jackrr/wedding`), each in its own
+repository. Ask the assistant for a feature or fix in any chat client; it spawns a session of the
+`dev` harness with the request and the repository (see [`assistant.md`](../assistant/assistant.md)).
+The dev agent clones the repository in its sandbox, follows its `AGENTS.md`, opens a pull request
+and reports its link back to the assistant with `send_to_parent`. Its instructions are
+[`dev.md`](dev.md), given as the harness's `instructions`.
 
 ## Setup on big-guy (nixos-niri)
 
@@ -32,9 +32,10 @@ The dev agent acts as a GitHub App of its own, not the [loops](../../README.md#l
 code review loop's App can review and approve its pull requests. Create one with repository
 permissions Contents: read and write, Pull requests: read and write and Metadata: read (and
 Workflows: read and write to let it change `.github/workflows/`), with its webhook off. Install it
-on the repository only, and generate a private key. The harness's `github` gives each of its
-sessions a `GH_TOKEN` minted by this App for the repository; pass the key to the registry as the
-credential `github-<harness>-app-key`:
+on the repositories the agent works on (`jackrr/bright-factory` and `jackrr/wedding`), and
+generate a private key. The harness's `github` gives each of its sessions a `GH_TOKEN` minted by
+this App for its allowed repositories; pass the key to the registry as the credential
+`github-<harness>-app-key`:
 
 ```nix
 systemd.services.bright-registry.serviceConfig.LoadCredential = [
@@ -64,7 +65,7 @@ harness.dev = {
   command = "opencode";
   args = [ "acp" ];
   instructions = builtins.readFile "${bright-factory}/agents/dev/dev.md";
-  github = { app_id = <app-id>; repo = "jackrr/bright-factory"; };
+  github = { app_id = <app-id>; repos = [ "jackrr/bright-factory" "jackrr/wedding" ]; };
   env = harness.opencode.env // {
     # the gateway provider config must list local-fast, which also limits what the
     # sandbox's gateway upstream lets the agent call
@@ -77,7 +78,12 @@ harness.dev = {
   };
   sandbox = harness.opencode.sandbox // {
     image = "localhost/bright-dev:latest";
-    allow = github.allow ++ [ "pypi.org" "files.pythonhosted.org" "registry.npmjs.org" ];
+    allow = github.allow ++ [
+      "pypi.org"
+      "files.pythonhosted.org"
+      "registry.npmjs.org"
+      "immich.jackratner.com"
+    ];
     credentials = github.credentials // {
       "uploads.github.com".headers.Authorization = "token {GH_TOKEN}";
     };
