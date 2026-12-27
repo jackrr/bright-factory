@@ -18,7 +18,7 @@ from bright_registry.github import GitHub
 from bright_registry.linear import NAME as LINEAR
 from bright_registry.linear import Linear
 from bright_registry.loops import Loops, Source
-from bright_registry.notifier import Notifier, Ntfy
+from bright_registry.notifier import Notifier, Telegram
 from bright_registry.registry import Registry
 from bright_registry.store import Store
 
@@ -35,7 +35,7 @@ def create_app(
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
-        store = ntfy = notifier = tracer_provider = github = linear = None
+        store = telegram = notifier = tracer_provider = github = linear = None
         apps: dict[int, GitHub] = {}
         reg = registry
         loop_sources = dict(sources or {})
@@ -47,9 +47,11 @@ def create_app(
             store = Store(cfg.db)
             reg = Registry(store, cfg.harnesses, cfg.default_harness)
             reg.skills = cfg.skills
-            if cfg.ntfy:
-                ntfy = Ntfy(cfg.ntfy.url, cfg.ntfy.token, cfg.web_url)
-                notifier = Notifier(reg, ntfy)
+            if cfg.telegram:
+                if cfg.telegram.bot_token is None:
+                    raise ValueError("[telegram] needs bot_token_file")
+                telegram = Telegram(cfg.telegram.bot_token, cfg.telegram.chat_id, cfg.web_url)
+                notifier = Notifier(reg, telegram)
                 notifier.start()
             if cfg.github:
                 if cfg.github.private_key is None:
@@ -105,7 +107,7 @@ def create_app(
             await reg.shutdown()
             if notifier:
                 await notifier.aclose()
-                await ntfy.aclose()
+                await telegram.aclose()
             if store:
                 store.close()
             if tracer_provider:

@@ -52,7 +52,7 @@ Errors are `{"detail": "..."}` with 400 (bad request, e.g. unknown harness), 401
   - `failed`: the top-level session failed.
   - `done`: nothing is running and nothing needs me.
 
-  When a conversation becomes `needs-me`, `done` or `failed`, the registry pushes a notification to ntfy. It opens `<web_url>/sessions/<id>` in the browser client.
+  When a conversation becomes `needs-me` or `failed`, or one I started becomes `done`, the registry pushes a notification to Telegram. It links `<web_url>/sessions/<id>` in the browser client.
 - **Harnesses.** Lists the configured harnesses and the default: `default_harness` in the registry config, else the first configured.
 - **Tracing.** `ui_url` is the Phoenix UI from `[tracing] ui_url` in the registry config, or null. Each session is one trace, whose id is `Session.trace_id`; clients link it as `<ui_url>/redirects/traces/<trace_id>`, which Phoenix redirects to the trace in its project.
 - **Loops.** Lists every loop with its latest sessions, read-only; agents edit loops through the sessions MCP server.

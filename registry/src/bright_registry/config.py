@@ -12,9 +12,10 @@ from bright_registry.sandbox import Credential, McpServer, Podman, Sandbox, Sand
 
 
 @dataclass
-class NtfyConfig:
-    url: str
-    token: str | None = None
+class TelegramConfig:
+    chat_id: str
+    bot_token: str | None
+    """None when the credential is out of reach, e.g. to the admin CLI."""
 
 
 @dataclass
@@ -55,7 +56,7 @@ class Config:
     db: Path
     harnesses: dict[str, AcpHarness] = field(default_factory=dict)
     default_harness: str | None = None
-    ntfy: NtfyConfig | None = None
+    telegram: TelegramConfig | None = None
     github: GitHubConfig | None = None
     linear: LinearConfig | None = None
     loops: list[Loop] = field(default_factory=list)
@@ -129,9 +130,10 @@ def load(env: dict[str, str] = os.environ) -> Config:
     project = "bright-factory"  # the Phoenix project; this is the default
     ui_url = "http://phoenix.example:6006"  # the Phoenix UI, which clients link session traces to
 
-    [ntfy]
-    url = "https://ntfy.example/bright"  # the topic
-    token_file = "/run/secrets/ntfy-token"  # default: $CREDENTIALS_DIRECTORY/ntfy-token
+    [telegram]  # pushes to a Telegram chat
+    chat_id = "123456789"  # the chat to send to
+    bot_token_file = "/run/secrets/telegram-bot-token"  # default:
+                                                        # $CREDENTIALS_DIRECTORY/telegram-bot-token
 
     [github]  # a GitHub App, the source of loops with source = "github"
     app_id = 123456
@@ -219,7 +221,7 @@ def load(env: dict[str, str] = os.environ) -> Config:
         db=Path(raw.get("db", state_dir / "registry.db")),
         harnesses=harnesses,
         default_harness=default,
-        ntfy=_ntfy(raw["ntfy"], env) if "ntfy" in raw else None,
+        telegram=_telegram(raw["telegram"], env) if "telegram" in raw else None,
         github=_github(raw["github"], env) if "github" in raw else None,
         linear=_linear(raw["linear"], env) if "linear" in raw else None,
         loops=[Loop(**{**loop, "name": name}) for name, loop in raw.get("loop", {}).items()],
@@ -273,8 +275,11 @@ def _spec(raw: dict) -> SandboxSpec:
     )
 
 
-def _ntfy(raw: dict, env: dict[str, str]) -> NtfyConfig:
-    return NtfyConfig(url=raw["url"], token=_secret(raw.get("token_file"), "ntfy-token", env))
+def _telegram(raw: dict, env: dict[str, str]) -> TelegramConfig:
+    return TelegramConfig(
+        chat_id=str(raw["chat_id"]),
+        bot_token=_secret(raw.get("bot_token_file"), "telegram-bot-token", env),
+    )
 
 
 def _repo_token(name: str, h: dict, main_app: bool, env: dict[str, str]) -> RepoToken | None:
