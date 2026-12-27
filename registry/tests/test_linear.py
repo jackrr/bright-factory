@@ -20,6 +20,7 @@ def issue(identifier="JAC-123", **fields):
         "dueDate": "2026-12-30",
         "createdAt": "2026-12-20T12:00:00.000Z",
         "updatedAt": "2026-12-21T12:00:00.000Z",
+        "branchName": f"jac-{identifier.rsplit('-', 1)[-1]}-fix-the-thing",
         "state": {"name": "Todo"},
         "project": {"name": "Bright Factory"},
         "labels": {"nodes": [{"name": "agent-eligible"}, {"name": "Feature"}]},
@@ -81,6 +82,7 @@ async def test_poll_emits_eligible_issues_sorted_with_their_fields():
         {"team": "JAC", "state": "Todo", "label": "agent-eligible", "after": "page-2"},
     ]
     assert "hasBlockedByRelations" in api.requests[0]["query"]
+    assert "branchName" in api.requests[0]["query"]
     event = events[0]
     assert event.source == "linear"
     assert event.fields == {
@@ -98,6 +100,7 @@ async def test_poll_emits_eligible_issues_sorted_with_their_fields():
         "due_date": "2026-12-30",
         "created_at": "2026-12-20T12:00:00.000Z",
         "updated_at": "2026-12-21T12:00:00.000Z",
+        "branch_name": "jac-2-fix-the-thing",
     }
 
 

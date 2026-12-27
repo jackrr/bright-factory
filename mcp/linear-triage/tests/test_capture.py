@@ -6,7 +6,7 @@ import httpx
 import pytest
 
 from linear_triage.client import LinearClient, LinearError
-from linear_triage.todos import capture, complete, update
+from linear_triage.todos import capture, complete, start, update
 
 TEAM = {
     "id": "team-1",
@@ -29,6 +29,7 @@ TEAM = {
         "nodes": [
             {"id": "state-backlog", "name": "Backlog", "type": "backlog", "position": 0},
             {"id": "state-todo", "name": "Todo", "type": "unstarted", "position": 1},
+            {"id": "state-progress", "name": "In Progress", "type": "started", "position": 2},
             {"id": "state-merged", "name": "Merged", "type": "completed", "position": 9},
             {"id": "state-done", "name": "Done", "type": "completed", "position": 3},
             {"id": "state-canceled", "name": "Canceled", "type": "canceled", "position": 4},
@@ -46,6 +47,7 @@ def issue(identifier: str, **fields) -> dict:
         "estimate": None,
         "dueDate": None,
         "createdAt": "2026-12-19T12:00:00.000Z",
+        "branchName": f"{identifier.lower()}-buy-stamps",
         "state": {"name": "Backlog", "type": "backlog"},
         "project": None,
         "labels": {"nodes": []},
@@ -83,7 +85,7 @@ class FakeLinear:
             )._auth_header
             assert dict(httpx.QueryParams(request.content.decode())) == {
                 "grant_type": "client_credentials",
-                "scope": "read,write",
+                "scope": "read,write,app:assignable",
             }
             self.tokens_issued += 1
             return httpx.Response(
@@ -305,7 +307,9 @@ def test_update_leaves_labels_alone_without_contexts():
 def test_update_unknown_status_lists_statuses():
     client, _ = updating(STAMPS, STAMPS)
 
-    with pytest.raises(LinearError, match="statuses: Backlog, Todo, Done, Canceled, Merged"):
+    with pytest.raises(
+        LinearError, match="statuses: Backlog, Todo, In Progress, Done, Canceled, Merged"
+    ):
         update(client, TEAM, "JAC-200", status="Someday")
 
 
@@ -324,6 +328,61 @@ def test_complete_moves_to_the_first_completed_status():
 
     assert requests[-1]["variables"]["input"] == {"stateId": "state-done"}
     assert todo.status == "Done"
+
+
+def test_start_assigns_the_app_and_moves_to_in_progress():
+    in_progress = {
+        **STAMPS,
+        "state": {"name": "In Progress", "type": "started"},
+        "branchName": "jac-200-buy-stamps",
+    }
+
+    def handler(body):
+        query = body["query"]
+        if "viewer" in query:
+            return {"data": {"viewer": {"id": "app-user-1", "name": "Bright"}}}
+        if "issueUpdate" in query:
+            return {"data": {"issueUpdate": {"success": True, "issue": in_progress}}}
+        assert body["variables"] == {"id": "JAC-200"}
+        return {"data": {"issue": STAMPS}}
+
+    client, requests = linear(handler)
+
+    todo = start(client, TEAM, "JAC-200")
+
+    assert requests[-1]["variables"] == {
+        "id": "uuid-200",
+        "input": {"stateId": "state-progress", "delegateId": "app-user-1"},
+    }
+    assert todo.status == "In Progress"
+    assert todo.branch_name == "jac-200-buy-stamps"
+
+
+def test_start_without_in_progress_uses_first_started_status():
+    team = {
+        **TEAM,
+        "states": {
+            "nodes": [
+                {"id": "state-review", "name": "In Review", "type": "started", "position": 5},
+                {"id": "state-doing", "name": "Doing", "type": "started", "position": 2},
+                {"id": "state-todo", "name": "Todo", "type": "unstarted", "position": 1},
+            ]
+        },
+    }
+
+    def handler(body):
+        query = body["query"]
+        if "viewer" in query:
+            return {"data": {"viewer": {"id": "app-user-1"}}}
+        if "issueUpdate" in query:
+            return {"data": {"issueUpdate": {"success": True, "issue": STAMPS}}}
+        return {"data": {"issue": STAMPS}}
+
+    client, requests = linear(handler)
+
+    start(client, team, "JAC-200")
+
+    assert requests[-1]["variables"]["input"]["stateId"] == "state-doing"
 
 
 def test_unknown_issue_says_so():

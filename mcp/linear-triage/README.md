@@ -7,6 +7,7 @@ MCP server that makes Linear the user's todo system: it captures todos as issues
 - `list_projects`: the team's open projects, so a new todo lands in the right one.
 - `add_todo`: create an issue with a project, Context labels, a size, priority, due date and description.
 - `update_todo`: change any of those, the title or the status, by identifier (e.g. `JAC-12`). Contexts replace the todo's Context labels and leave its other labels alone; `clear_due_date` removes the due date.
+- `start_todo`: take on a ticket: assign it to the app (Linear delegates it to the app user) and move it to In Progress; returns its suggested `branch_name`.
 - `complete_todo`: move a todo to the team's Done status.
 - `search_todos`: open issues filtered by any mix of project, contexts, time available (size fits `max_minutes`, unsized kept unless `include_unsized` is false), due date range or presence, minimum priority, status, created before and text in the title or description; sorted by due date, priority or age. It returns today's date in the team's timezone, how many matched, and up to `limit` todos, each with `days_until_due` and `age_days`.
 - `get_todos`: todos in full by identifier, in any status: description, non-context labels, parent, sub-issues and comments.
@@ -18,7 +19,7 @@ The server doesn't rank todos. Deciding what to do soon or right now is left to 
 - **Contexts** are the child labels of the team's `Context` label group: `home`, `out`, `computer`, `phone`.
 - **Sizes** are Linear's T-shirt estimates, which the team must have turned on (Team settings → Estimates → T-shirt sizes). They read as time: XS ≤15 min, S ≤30 min, M ≤1 h, L ≤3 h, XL half a day or more.
 - **Today** is the date in the team's timezone.
-- **Access** is as an OAuth app, not a user. Create one in Settings → Administration → API → OAuth applications and turn on client credentials tokens. The server exchanges its client ID and secret for a 30-day `read,write` token acting as the app, renews it a day before it expires or when Linear answers 401, and so reaches only public teams. Todos it creates show the app as their creator.
+- **Access** is as an OAuth app, not a user. Create one in Settings → Administration → API → OAuth applications and turn on client credentials tokens. The server exchanges its client ID and secret for a 30-day `read,write,app:assignable` token acting as the app, renews it a day before it expires or when Linear answers 401, and so reaches only public teams. Todos it creates show the app as their creator; `start_todo` delegates the issue to the app and moves it to In Progress.
 
 ## Configuration
 
