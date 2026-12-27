@@ -81,6 +81,12 @@ CREATE TABLE IF NOT EXISTS loop_runs (
   PRIMARY KEY (loop, key)
 );
 
+CREATE TABLE IF NOT EXISTS loop_pending (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  loop TEXT NOT NULL,
+  event TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS cursors (
   name TEXT PRIMARY KEY,
   value TEXT NOT NULL
@@ -462,6 +468,21 @@ class Store:
             "SELECT event FROM loop_runs WHERE session_id = ?", (session_id,)
         ).fetchone()
         return row and row[0]
+
+    def insert_pending(self, loop: str, event: str) -> None:
+        """Remembers an event a loop could not start yet, to run it once the block clears."""
+        self.db.execute(
+            "INSERT INTO loop_pending (loop, event) VALUES (?, ?)", (loop, event)
+        )
+
+    def pending(self) -> list[tuple[int, str, str]]:
+        """(id, loop, event) of the deferred events, oldest first."""
+        return self.db.execute(
+            "SELECT id, loop, event FROM loop_pending ORDER BY id"
+        ).fetchall()
+
+    def delete_pending(self, pending_id: int) -> None:
+        self.db.execute("DELETE FROM loop_pending WHERE id = ?", (pending_id,))
 
     def cursor(self, name: str) -> str | None:
         row = self.db.execute("SELECT value FROM cursors WHERE name = ?", (name,)).fetchone()
