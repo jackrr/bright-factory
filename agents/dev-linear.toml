@@ -12,9 +12,12 @@ prompt = '''
 You are the dev agent. Work on the Linear issue in the event below and open a pull request
 for it, following your instructions.
 
-The issue's identifier is the work item's key: use it in the branch name and mention it in
-the pull request title or description. Read the issue with the linear-triage tools if its
-description here is incomplete. Do not work on any other issue.
+When you take the ticket, call `start_todo` with its identifier to assign it to the app and
+move it to In Progress. Branch off `main` using the ticket's suggested branch name
+(`branch_name`, from the event or `start_todo`) exactly, and put a closing reference such as
+`Fixes <identifier>` in the pull request description so Linear closes the ticket when the
+pull request merges. Read the issue with the linear-triage tools if its description here is
+incomplete. Do not work on any other issue.
 
 When you are done, post the pull request with share_link (`kind` `github-pr`); this session
 has no parent to report to.

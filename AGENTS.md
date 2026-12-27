@@ -1,5 +1,7 @@
 # Agents
 
+Whenever you're given a task you should complete it and open a PR, unless I tell you otherwise.
+
 ## Dev shell in the sandbox
 
 `nix develop` fails in the agent sandbox with `parsing .gitmodules file ... Permission denied`: the sandbox mounts an unreadable placeholder `.gitmodules`, and Nix reads it when it fetches the repo as a git flake. Enter the shell from a copy of the flake files instead:

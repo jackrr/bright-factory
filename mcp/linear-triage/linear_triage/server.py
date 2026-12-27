@@ -21,6 +21,8 @@ mcp = MCPServer(
         "descriptions: to read what todos say, or to plan work from them, pass their "
         "identifiers to get_todos. To mark a todo done call "
         "complete_todo; to change it, update_todo. Both take its identifier, e.g. JAC-12. "
+        "To take on a ticket, call start_todo, which assigns it to the app and moves it "
+        "to In Progress; it returns branch_name, the branch name to use for its pull request. "
         "If a call fails, tell the user; never list todos you didn't get from these tools."
     ),
 )
@@ -50,6 +52,7 @@ def _todo_to_dict(todo: Todo, today: date) -> dict:
         "days_until_due": (todo.due_date - today).days if todo.due_date else None,
         "created": todo.created.isoformat(),
         "age_days": (today - todo.created).days,
+        "branch_name": todo.branch_name,
     }
 
 
@@ -132,6 +135,15 @@ def update_todo(
         description=description,
     )
     return _todo_to_dict(todo, todos.today_for(team))
+
+
+@mcp.tool()
+def start_todo(identifier: str) -> dict:
+    """Take on a ticket by its identifier, e.g. JAC-12: assign it to the app and move it
+    to In Progress. Returns branch_name, Linear's suggested git branch name."""
+    config, client = _get_context()
+    team = client.team(config.team_key)
+    return _todo_to_dict(todos.start(client, team, identifier), todos.today_for(team))
 
 
 @mcp.tool()

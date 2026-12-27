@@ -15,7 +15,7 @@ log = logging.getLogger(__name__)
 NAME = "linear"
 API_URL = "https://api.linear.app/graphql"
 TOKEN_URL = "https://api.linear.app/oauth/token"
-TOKEN_SCOPES = "read,write"
+TOKEN_SCOPES = "read,write,app:assignable"
 TOKEN_RENEW_BEFORE_SECONDS = 24 * 3600
 EVENT = "issue.eligible"
 
@@ -32,6 +32,7 @@ FIELDS = (
     "due_date",
     "created_at",
     "updated_at",
+    "branch_name",
 )
 
 PRIORITIES = {0: "", 1: "urgent", 2: "high", 3: "medium", 4: "low"}
@@ -64,6 +65,7 @@ query EligibleIssues(
       dueDate
       createdAt
       updatedAt
+      branchName
       state { name }
       project { name }
       labels(first: 50) { nodes { name } }
@@ -246,5 +248,6 @@ def _event(issue: Mapping[str, Any], at: datetime) -> SourceEvent:
             "due_date": issue.get("dueDate") or "",
             "created_at": issue.get("createdAt", ""),
             "updated_at": issue.get("updatedAt", ""),
+            "branch_name": issue.get("branchName") or "",
         },
     )

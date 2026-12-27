@@ -106,8 +106,11 @@ services.bright-registry.settings = {
 
 The registry needs the Linear OAuth app credentials as `LINEAR_CLIENT_ID` and
 `LINEAR_CLIENT_SECRET` in its environment (already in `bright-registry.env` for
-linear-triage) or as systemd credentials. Loop sessions have no parent, so the dev agent
-posts its pull request with `share_link` rather than `send_to_parent`.
+linear-triage) or as systemd credentials. On taking a ticket the dev agent calls
+`start_todo` to delegate it to the Linear app and move it to In Progress, branches using
+Linear's suggested branch name, and puts `Fixes <identifier>` in the pull request
+description so Linear closes the ticket on merge. Loop sessions have no parent, so the dev
+agent posts its pull request with `share_link` rather than `send_to_parent`.
 
 ## Verify
 

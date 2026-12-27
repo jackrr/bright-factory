@@ -36,6 +36,7 @@ def test_parse_todo_reads_contexts_size_and_dates():
             "estimate": 3,
             "dueDate": "2026-12-24",
             "createdAt": "2026-11-16T14:39:07.697Z",
+            "branchName": "jac-7-fix-the-gate",
             "state": {"name": "Todo", "type": "unstarted"},
             "project": {"name": "Home"},
             "labels": {
@@ -54,6 +55,7 @@ def test_parse_todo_reads_contexts_size_and_dates():
     assert parsed.created == date(2026, 11, 16)
     assert parsed.project == "Home"
     assert parsed.status == "Todo"
+    assert parsed.branch_name == "jac-7-fix-the-gate"
 
 
 @pytest.mark.parametrize(

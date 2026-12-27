@@ -8,7 +8,7 @@ from mcp.server.mcpserver.exceptions import ToolError
 
 API_URL = "https://api.linear.app/graphql"
 TOKEN_URL = "https://api.linear.app/oauth/token"
-TOKEN_SCOPES = "read,write"
+TOKEN_SCOPES = "read,write,app:assignable"
 TOKEN_RENEW_BEFORE_SECONDS = 24 * 3600
 
 ISSUE_FIELDS = """
@@ -21,6 +21,7 @@ ISSUE_FIELDS = """
   dueDate
   createdAt
   description
+  branchName
   state { name type }
   project { name }
   labels(first: 20) { nodes { id name parent { name } } }
@@ -54,6 +55,12 @@ query OpenIssues($key: String!, $after: String) {{
     pageInfo {{ hasNextPage endCursor }}
   }}
 }}
+"""
+
+VIEWER_QUERY = """
+query Viewer {
+  viewer { id name }
+}
 """
 
 ISSUE_QUERY = f"""
@@ -208,6 +215,12 @@ class LinearClient:
         if issue is None:
             raise LinearError(f"no Linear issue {identifier}")
         return issue
+
+    def viewer(self) -> dict[str, Any]:
+        viewer = self._query(VIEWER_QUERY, {}).get("viewer")
+        if not viewer or not viewer.get("id"):
+            raise LinearError("Linear returned no app user for the OAuth token")
+        return viewer
 
     def update_issue(self, id: str, input: dict[str, Any]) -> dict[str, Any]:
         result = self._query(UPDATE_ISSUE_MUTATION, {"id": id, "input": input})["issueUpdate"]

@@ -105,7 +105,13 @@ def test_each_tool_call_is_a_span_under_its_traceparent_header(tmp_path):
     server.shutdown()
 
     assert {t["name"] for t in tools["tools"]} == {
-        "list_projects", "add_todo", "update_todo", "complete_todo", "search_todos", "get_todos"
+        "list_projects",
+        "add_todo",
+        "update_todo",
+        "complete_todo",
+        "start_todo",
+        "search_todos",
+        "get_todos",
     }
     assert result["isError"], result
     assert "LINEAR_CLIENT_ID and LINEAR_CLIENT_SECRET" in result["content"][0]["text"]

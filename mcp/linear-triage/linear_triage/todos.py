@@ -31,12 +31,14 @@ class Todo:
     due_date: date | None
     created: date
     description: str | None = None
+    branch_name: str | None = None
 
 
 def parse_todo(issue: dict[str, Any]) -> Todo:
     labels = issue.get("labels", {}).get("nodes", [])
     return Todo(
         description=issue.get("description"),
+        branch_name=issue.get("branchName"),
         identifier=issue["identifier"],
         title=issue["title"],
         url=issue["url"],
@@ -223,6 +225,16 @@ def update(
     return parse_todo(client.update_issue(issue["id"], input))
 
 
+def start(client: LinearClient, team: dict[str, Any], identifier: str) -> Todo:
+    issue = client.issue(identifier)
+    viewer = client.viewer()
+    in_progress = _started_state(team)
+    updated = client.update_issue(
+        issue["id"], {"stateId": in_progress["id"], "delegateId": viewer["id"]}
+    )
+    return parse_todo(updated)
+
+
 def complete(client: LinearClient, team: dict[str, Any], identifier: str) -> Todo:
     done = min(
         (s for s in team["states"]["nodes"] if s["type"] == "completed"),
@@ -232,6 +244,16 @@ def complete(client: LinearClient, team: dict[str, Any], identifier: str) -> Tod
     if done is None:
         raise LinearError("the team has no completed status")
     return update(client, team, identifier, status=done["name"])
+
+
+def _started_state(team: dict[str, Any]) -> dict[str, Any]:
+    started = [s for s in team["states"]["nodes"] if s["type"] == "started"]
+    in_progress = next((s for s in started if s["name"].lower() == "in progress"), None)
+    if in_progress:
+        return in_progress
+    if not started:
+        raise LinearError("the team has no started status")
+    return min(started, key=lambda s: s["position"])
 
 
 def _fields(
