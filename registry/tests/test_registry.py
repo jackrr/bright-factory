@@ -337,6 +337,21 @@ async def test_only_me_reaches_a_closed_session(registry, harness):
     assert harness.prompts(child.id) == []
 
 
+async def test_closing_a_loop_session_done_archives_it(registry, harness):
+    run = registry.create_session(ME, harness="fake", origin="loop")
+    failed = registry.create_session(ME, harness="fake", origin="loop")
+    mine = registry.create_session(ME, harness="fake")
+
+    registry.close(ME, run.id)
+    registry.close(ME, failed.id, "failed")
+    registry.close(ME, mine.id)
+    await registry.idle()
+
+    assert registry.store.archived(run.id) is True
+    assert registry.store.archived(failed.id) is False
+    assert registry.store.archived(mine.id) is False
+
+
 async def test_closed_parent_is_not_reopened_by_a_child_closing(registry, harness):
     top = registry.create_session(ME, harness="fake")
     child = registry.create_session(top.id, harness="fake")

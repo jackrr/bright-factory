@@ -553,6 +553,10 @@ class Registry:
                 sender_id=None,
                 role="system",
             )
+        if s.status.root == "done" and s.origin.root == "loop":
+            # A loop session that finished well leaves the inbox on its own;
+            # a failed one stays for me to look at.
+            self.archive(s.id)
         if s.id not in self._turns:
             self._release(s)
 

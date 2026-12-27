@@ -13,7 +13,7 @@ from bright_registry.github import GitHub
 from bright_registry.linear import Linear
 from bright_registry.loops import Loop, Loops, SourceEvent, Trigger
 from bright_registry.main import create_app, main
-from bright_registry.registry import Registry, RegistryError
+from bright_registry.registry import ME, Registry, RegistryError
 from bright_registry.store import Store, now
 
 pytestmark = pytest.mark.anyio
@@ -73,6 +73,19 @@ async def test_a_matching_event_starts_a_loop_session(loops, harness):
     (prompt,) = harness.prompts(s.id)[0]
     assert prompt.startswith("Review it.\n\nEvent from fake:\n")
     assert "repo: o/r" in prompt and "number: 7" in prompt
+
+
+async def test_a_loop_session_archives_when_it_closes_done(loops):
+    (s,) = loops.handle(event(draft="false"))
+    await loops.registry.idle()
+
+    loops.registry.close(ME, s.id)
+    assert loops.store.archived(s.id) is True
+
+    (failed,) = loops.handle(event(id="2", number="8", draft="false"))
+    await loops.registry.idle()
+    loops.registry.close(ME, failed.id, "failed")
+    assert loops.store.archived(failed.id) is False
 
 
 async def test_events_no_trigger_matches_start_nothing(loops):
