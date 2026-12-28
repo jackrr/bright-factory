@@ -47,9 +47,11 @@ def test_start_a_conversation_with_the_assistant(client, registry):
     assert r.status_code == 201
     session = r.json()
     assert session["harness"] == "assistant"
-    assert session["parent_id"] is None and session["trace_id"]
+    assert session["parent_id"] is None
+    assert session.get("trace_id") is None
     idle(client, registry)
 
+    assert client.get(f"/api/v1/sessions/{session['id']}").json()["session"]["trace_id"]
     assert texts(client, session["id"]) == ["hello", "ok"]
     first = client.get(f"/api/v1/sessions/{session['id']}/transcript").json()["events"][0]
     assert "sender_id" not in first["message"]

@@ -34,26 +34,47 @@ def trace_of(span) -> str:
     return format_trace_id(span.context.trace_id)
 
 
+def traceparent_of(span) -> str:
+    """The traceparent the SDK propagates for this span. The propagator injects
+    only live spans, and exported ReadableSpans are not instances of the API's
+    Span, so build the W3C header from the span's own context instead."""
+    sc = span.context
+    return f"00-{format_trace_id(sc.trace_id)}-{format_span_id(sc.span_id)}-{sc.trace_flags:02x}"
+
+
 def links(span) -> list[int]:
     return [link.context.span_id for link in span.links]
 
 
 @pytest.mark.anyio
-async def test_a_session_is_one_trace_under_its_root(registry, spans):
+async def test_each_turn_is_its_own_trace_rooted_at_invoke_agent(registry, spans):
     s = registry.create_session(ME, harness="fake", task=[text("hello")])
+    assert s.trace_id is None
     await registry.idle()
 
-    root = one(spans, "create_agent fake", s.id)
-    woken = one(spans, "session woken", s.id)
     turn = one(spans, "invoke_agent fake", s.id)
-    assert {trace_of(root), trace_of(woken), trace_of(turn)} == {s.trace_id}
-    assert root.parent is None
-    assert root.context.span_id == tracing.root_span_id(s.trace_id)
-    assert root.attributes["gen_ai.operation.name"] == "create_agent"
-    assert woken.parent.span_id == root.context.span_id
-    assert turn.parent.span_id == woken.context.span_id
+    s = registry.session(s.id)
+    assert trace_of(turn) == s.trace_id
+    assert turn.parent is None
+    assert turn.context.span_id == tracing.root_span_id(s.trace_id)
+    assert turn.attributes["gen_ai.operation.name"] == "invoke_agent"
     assert turn.attributes["input.value"] == "hello"
     assert turn.attributes["output.value"] == "ok"
+    assert turn.attributes["session.id"] == s.id
+
+
+@pytest.mark.anyio
+async def test_each_turn_gets_a_fresh_trace(registry, spans):
+    s = registry.create_session(ME, harness="fake", task=[text("hello")])
+    await registry.idle()
+    registry.send(ME, s.id, [text("again")])
+    await registry.idle()
+
+    [first, second] = named(spans, "invoke_agent fake")
+    assert trace_of(first) != trace_of(second)
+    assert second.parent is None
+    assert second.context.span_id == tracing.root_span_id(trace_of(second))
+    assert registry.session(s.id).trace_id == trace_of(second)
 
 
 def test_a_spawned_child_links_back_to_the_spawning_span(client, registry, spans):
@@ -62,14 +83,11 @@ def test_a_spawned_child_links_back_to_the_spawning_span(client, registry, spans
     idle(client, registry)
 
     spawn = one(spans, "tools/call spawn_session")
-    assert trace_of(spawn) == parent.trace_id
-    assert spawn.parent.span_id == tracing.root_span_id(parent.trace_id)
     assert [e.attributes["session.id"] for e in spawn.events] == [child["id"]]
 
-    child_root = one(spans, "create_agent fake", child["id"])
-    assert trace_of(child_root) == child["trace_id"] != parent.trace_id
-    assert links(child_root) == [spawn.context.span_id]
-    assert links(one(spans, "session woken", child["id"])) == [spawn.context.span_id]
+    child_turn = one(spans, "invoke_agent fake", child["id"])
+    assert trace_of(child_turn) == registry.session(child["id"]).trace_id
+    assert links(child_turn) == [spawn.context.span_id]
 
 
 def test_questions_and_answers_are_spans(client, registry, harness, spans):
@@ -79,17 +97,21 @@ def test_questions_and_answers_are_spans(client, registry, harness, spans):
     child_token = client.portal.call(registry.issue_token, child["id"])
     asked = ok(client, child_token, "ask_parent", question="which?")
     idle(client, registry)
+    child_trace = registry.session(child["id"]).trace_id
     ok(client, parent_token, "answer_child", question_id=asked["question_id"], answer="that")
     idle(client, registry)
 
     sent = one(spans, "question sent", child["id"])
-    assert trace_of(sent) == child["trace_id"]
+    assert trace_of(sent) == child_trace
     assert sent.context.span_id == tracing.question_span_id(asked["question_id"])
     assert sent.parent.span_id == one(spans, "tools/call ask_parent").context.span_id
-    assert links(one(spans, "session woken", parent.id)) == [sent.context.span_id]
+
+    # The question's wake links the parent's turn to the question's span.
+    parent_turn = one(spans, "invoke_agent fake", parent.id)
+    assert links(parent_turn) == [sent.context.span_id]
 
     answered = one(spans, "question answered", child["id"])
-    assert trace_of(answered) == child["trace_id"]
+    assert trace_of(answered) == child_trace
     assert answered.parent.span_id == sent.context.span_id
     assert links(answered) == [one(spans, "tools/call answer_child").context.span_id]
     assert answered.attributes["output.value"] == "that"
@@ -104,17 +126,17 @@ async def test_acp_tool_calls_are_spans_under_the_turn(spans, podman):
     await registry.idle()
     await registry.shutdown()
 
+    [first, second] = named(spans, "invoke_agent echo")
     tool = one(spans, "execute_tool read")
-    turn = named(spans, "invoke_agent echo")[0]
-    assert trace_of(tool) == s.trace_id
-    assert tool.parent.span_id == turn.context.span_id
+    assert trace_of(tool) == trace_of(first)
+    assert tool.parent.span_id == first.context.span_id
     assert tool.attributes["gen_ai.tool.call.id"] == "t2"
     assert tool.attributes["bright.tool.kind"] == "read"
     assert tool.attributes["bright.tool.title"] == "Read /etc/hosts"
     assert not [s for s in spans.get_finished_spans() if s.name.startswith("acp.")]
 
-    root = format_span_id(tracing.root_span_id(s.trace_id))
-    assert replies(registry, s.id)[-1].endswith(f"00-{s.trace_id}-{root}-01")
+    # The agent's TRACEPARENT names the trace it was started in, the first turn's.
+    assert replies(registry, s.id)[-1].endswith(traceparent_of(first))
 
 
 @pytest.mark.anyio
@@ -163,5 +185,5 @@ async def test_mcp_requests_carry_the_span_the_agent_is_in(spans, podman, tmp_pa
     tool = one(spans, "execute_tool Lookup")
     turn = one(spans, "invoke_agent echo")
     during, after = replies(registry, s.id)[-1].split("] ", 1)[1].split()
-    assert during == f"00-{s.trace_id}-{format_span_id(tool.context.span_id)}-01"
-    assert after == f"00-{s.trace_id}-{format_span_id(turn.context.span_id)}-01"
+    assert during == traceparent_of(tool)
+    assert after == traceparent_of(turn)
