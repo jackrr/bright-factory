@@ -103,6 +103,7 @@ dependencies = [
     { name = "opentelemetry-exporter-otlp-proto-http" },
     { name = "opentelemetry-sdk" },
     { name = "pyjwt", extra = ["crypto"] },
+    { name = "python-multipart" },
     { name = "uvicorn" },
 ]
 
@@ -119,6 +120,7 @@ requires-dist = [
     { name = "opentelemetry-exporter-otlp-proto-http", specifier = ">=1.46.1" },
     { name = "opentelemetry-sdk", specifier = ">=1.46.1" },
     { name = "pyjwt", extras = ["crypto"] },
+    { name = "python-multipart" },
     { name = "uvicorn" },
 ]
 

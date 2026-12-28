@@ -24,8 +24,12 @@
     );
   });
 
-  async function start(text: string) {
-    const s = await api.start({ harness, parts: [{ type: "text", text }] });
+  async function start(text: string, file?: File) {
+    const s = await api.start({
+      harness,
+      parts: text ? [{ type: "text", text }] : [],
+    });
+    if (file) await api.photo(s.id, file);
     navigate(`/sessions/${s.id}`);
   }
 </script>
@@ -39,7 +43,7 @@
     {#if error}<p class="error pad">{error}</p>{/if}
     <p class="muted">What should we work on?</p>
   </main>
-  <Composer placeholder="Start a conversation" onSend={start}>
+  <Composer placeholder="Start a conversation" onSend={start} photo>
     {#snippet options()}
       {#if harnesses.length > 1}
         <label class="harness">

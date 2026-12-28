@@ -80,6 +80,22 @@ export class Api {
     });
   }
 
+  /** Attaches a photo to a message, with optional text, as a multipart upload. */
+  photo(id: string, file: File, text?: string): Promise<SendResponse> {
+    const body = new FormData();
+    body.append("file", file, file.name);
+    if (text) body.append("text", text);
+    return this.call<SendResponse>("POST", `/sessions/${id}/photo`, body);
+  }
+
+  /** Fetches a URL that needs the device token (a photo) as an object URL to show. */
+  async blob(url: string): Promise<string> {
+    const res = await fetch(url, { headers: this.auth() });
+    if (res.status === 401) throw new Unauthorized();
+    if (!res.ok) throw new ApiError(res.status, res.statusText);
+    return URL.createObjectURL(await res.blob());
+  }
+
   decide(id: string, approvalId: string, decision: DecideRequest["decision"]): Promise<Message> {
     return this.request("POST", `/sessions/${id}/approvals/${approvalId}`, { decision });
   }
@@ -150,13 +166,24 @@ export class Api {
   }
 
   private async request<T>(method: string, path: string, body?: unknown): Promise<T> {
+    return this.call<T>(
+      method,
+      path,
+      body === undefined ? undefined : JSON.stringify(body),
+      body !== undefined ? { "Content-Type": "application/json" } : {},
+    );
+  }
+
+  private async call<T>(
+    method: string,
+    path: string,
+    body?: BodyInit,
+    headers: Record<string, string> = {},
+  ): Promise<T> {
     const res = await fetch(this.base + path, {
       method,
-      headers: {
-        ...this.auth(),
-        ...(body !== undefined && { "Content-Type": "application/json" }),
-      },
-      body: body === undefined ? undefined : JSON.stringify(body),
+      headers: { ...this.auth(), ...headers },
+      body,
     });
     if (res.status === 401) throw new Unauthorized();
     if (!res.ok) {

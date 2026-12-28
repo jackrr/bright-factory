@@ -1,28 +1,42 @@
 from collections.abc import AsyncIterator
 from typing import Annotated
+from uuid import uuid4
 
 from bright_protocol import (
     Conversation,
     DecideRequest,
+    FilePart,
     Harnesses,
-    Inbox,
-    LoopRun,
-    Loops,
-    Message,
-    MessageEvent,
-    ReadEvent,
-    ReadRequest,
-    SendRequest,
-    SendResponse,
-    Session,
-    SessionEvent,
-    StartRequest,
-    TextDeltaEvent,
-    ToolCallEvent,
-    Tracing,
-    Transcript,
+  Inbox,
+  LoopRun,
+  Loops,
+  Message,
+  MessageEvent,
+  ReadEvent,
+  ReadRequest,
+  SendRequest,
+  SendResponse,
+  Session,
+  SessionEvent,
+  StartRequest,
+  TextDeltaEvent,
+  TextPart,
+  ToolCallEvent,
+  Tracing,
+  Transcript,
 )
-from fastapi import APIRouter, Depends, FastAPI, Header, HTTPException, Request, Response
+from fastapi import (
+    APIRouter,
+    Depends,
+    FastAPI,
+    File,
+    Form,
+    Header,
+    HTTPException,
+    Request,
+    Response,
+    UploadFile,
+)
 from fastapi.responses import JSONResponse
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from fastapi.sse import EventSourceResponse, ServerSentEvent
@@ -39,6 +53,7 @@ from bright_registry.registry import (
 
 ATTENTION = ["needs-me", "working", "failed", "done"]
 LOOP_RUNS = 20
+MAX_PHOTO_BYTES = 10 * 1024 * 1024
 
 
 def _registry(request: Request) -> Registry:
@@ -179,6 +194,52 @@ async def send(session_id: str, req: SendRequest, registry: Reg) -> SendResponse
         message = registry.answer(ME, q.id, text)
     registry.mark_read(session_id)
     return SendResponse(message=message, queued=queued)
+
+
+@router.post("/sessions/{session_id}/photo", **EXCLUDE_UNSET)
+async def send_photo(
+    session_id: str,
+    registry: Reg,
+    file: Annotated[UploadFile, File()],
+    text: Annotated[str | None, Form()] = None,
+) -> SendResponse:
+    """Attaches a photo to a message, optionally with text. The photo is stored by the
+    registry and the message carries a file part pointing at it."""
+    registry.session(session_id)
+    media_type = file.content_type or ""
+    if not media_type.startswith("image/"):
+        raise RegistryError("only images can be attached")
+    data = await file.read()
+    if not data:
+        raise RegistryError("the photo is empty")
+    if len(data) > MAX_PHOTO_BYTES:
+        raise HTTPException(413, f"the photo is larger than {MAX_PHOTO_BYTES // (1024 * 1024)} MB")
+    photo_id = uuid4().hex
+    registry.store.add_photo(photo_id, media_type, data)
+    part = FilePart(
+        type="file",
+        name=file.filename or "photo",
+        url=f"/api/v1/photos/{photo_id}",
+        media_type=media_type,
+    )
+    parts = [TextPart(type="text", text=text.strip()), part] if text and text.strip() else [part]
+    queued = registry.busy(session_id)
+    message = registry.send(ME, session_id, parts)
+    registry.mark_read(session_id)
+    return SendResponse(message=message, queued=queued)
+
+
+@router.get("/photos/{photo_id}")
+async def photo(photo_id: str, registry: Reg) -> Response:
+    stored = registry.store.get_photo(photo_id)
+    if stored is None:
+        raise NotFound(f"no photo {photo_id}")
+    media_type, data = stored
+    return Response(
+        data,
+        media_type=media_type,
+        headers={"Cache-Control": "private, max-age=31536000, immutable"},
+    )
 
 
 @router.post("/sessions/{session_id}/approvals/{approval_id}", **EXCLUDE_UNSET)

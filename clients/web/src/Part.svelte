@@ -3,6 +3,7 @@
   import Composer from "./Composer.svelte";
   import { useApi } from "./context.ts";
   import { approvalOpen, decisions, questionOpen, type Live } from "./live.ts";
+  import Photo from "./Photo.svelte";
   import ToolCall from "./ToolCall.svelte";
   import { host, linkify, markdown, shortId } from "./ui.ts";
 
@@ -58,13 +59,17 @@
     <span class="meta">{part.kind ? `${part.kind} · ` : ""}{host(part.url)}</span>
   </a>
 {:else if part.type === "file"}
-  <a class="card" href={part.url} target="_blank" rel="noopener noreferrer" download={part.name}>
-    {#if part.media_type?.startsWith("image/")}
-      <img src={part.url} alt={part.name} loading="lazy" />
-    {/if}
-    <span class="card-title">{part.name}</span>
-    {#if part.media_type}<span class="meta">{part.media_type}</span>{/if}
-  </a>
+  {#if part.media_type?.startsWith("image/") && part.url.startsWith("/api/v1/photos/")}
+    <Photo src={part.url} name={part.name} />
+  {:else}
+    <a class="card" href={part.url} target="_blank" rel="noopener noreferrer" download={part.name}>
+      {#if part.media_type?.startsWith("image/")}
+        <img src={part.url} alt={part.name} loading="lazy" />
+      {/if}
+      <span class="card-title">{part.name}</span>
+      {#if part.media_type}<span class="meta">{part.media_type}</span>{/if}
+    </a>
+  {/if}
 {:else if part.type === "artifact"}
   <a class="card" href={part.url} target="_blank" rel="noopener noreferrer">
     <span class="card-title">{part.title ?? "Artifact"}</span>

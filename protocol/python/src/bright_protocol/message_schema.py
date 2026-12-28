@@ -39,7 +39,12 @@ class FilePart(BaseModel):
     )
     type: Literal['file']
     name: str
-    url: AnyUrl
+    url: Annotated[
+        str,
+        Field(
+            description="Where the file is. The registry's own files, such as attached photos, are relative, like /api/v1/photos/<id>, and resolve against the registry's origin."
+        ),
+    ]
     media_type: str | None = None
 
 
