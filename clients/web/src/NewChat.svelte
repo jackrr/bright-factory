@@ -16,7 +16,9 @@
     api.harnesses().then(
       (h) => {
         harnesses = h.harnesses;
-        harness ??= h.default ?? undefined;
+        // The web GUI defaults to the assistant harness when the registry has one,
+        // and to the registry's default otherwise.
+        harness ??= h.harnesses.includes("assistant") ? "assistant" : (h.default ?? undefined);
       },
       (err) => (err instanceof Unauthorized ? ctx.signOut() : (error = String(err))),
     );
