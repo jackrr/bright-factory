@@ -9,6 +9,19 @@ async def no_env(*args: object) -> Mapping[str, str]:
     return {}
 
 
+class TurnCutOff(Exception):
+    """A turn ended with no reply and without the user stopping it: the agent's
+    connection went away mid-turn, or it stopped with "cancelled" on its own. The
+    registry leaves the session's mail unacked, so resume()/sweep() re-run the
+    turn instead of dropping it."""
+
+    def __init__(self, session_id: str, reason: str | None = None):
+        self.session_id = session_id
+        super().__init__(
+            f"the turn of session {session_id} was cut off" + (f" ({reason})" if reason else "")
+        )
+
+
 @dataclass
 class Turn:
     session: Session
