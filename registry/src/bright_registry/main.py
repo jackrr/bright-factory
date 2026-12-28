@@ -94,6 +94,7 @@ def create_app(
             if repos:
                 reg.session_env = github_source.with_repo_tokens(reg.session_env, repos)
         reg.resume()
+        reg.start_sweeping()
         loops.start()
         try:
             async with mcp.session_manager.run():

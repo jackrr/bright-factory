@@ -205,6 +205,20 @@ class Store:
             "UPDATE sessions SET trace_id = ? WHERE id = ?", (trace_id, session_id)
         )
 
+    def sessions(self) -> list[Session]:
+        """Every session, oldest first."""
+        rows = self.db.execute(
+            f"SELECT {SESSION_COLUMNS} FROM sessions ORDER BY created_at"
+        ).fetchall()
+        return [_session(r) for r in rows]
+
+    def sessions_with_status(self, status: str) -> list[Session]:
+        rows = self.db.execute(
+            f"SELECT {SESSION_COLUMNS} FROM sessions WHERE status = ? ORDER BY created_at",
+            (status,),
+        ).fetchall()
+        return [_session(r) for r in rows]
+
     def agent_session_id(self, session_id: str) -> str | None:
         row = self.db.execute(
             "SELECT agent_session_id FROM sessions WHERE id = ?", (session_id,)

@@ -35,6 +35,12 @@ ME = None
 
 CLOSED = ("done", "failed")
 
+NEEDS_INPUT = ("needs-me", "waiting-on-parent")
+"""Sessions in these statuses wait on someone else, not on a turn of their own."""
+
+SWEEP_INTERVAL = 60.0
+"""How often the sweeper looks for sessions stuck between turns."""
+
 QUEUED = (
     "[Sent while you were still working on your previous turn, before your last reply. "
     "It may already be covered by what happened since.]"
@@ -78,6 +84,7 @@ class Registry:
         self._closing: set[asyncio.Task] = set()
         self._turn_contexts: dict[str, context.Context] = {}
         self._halted: set[str] = set()
+        self._sweeping: asyncio.Task | None = None
         self.session_env: Callable[[Session], Awaitable[Mapping[str, str]]] = no_env
         """Variables for a session's agent process beyond its harness's own."""
         self.on_turn_end: Callable[[str], None] | None = None
@@ -87,9 +94,38 @@ class Registry:
         """Each harness's skills, by name."""
 
     def resume(self) -> None:
-        """Wakes every session with mail left over from a previous run."""
+        """Wakes every session a previous run left mid-turn: those with mail left
+        over in their mailbox, and those still marked working, whose turn the kill
+        took with it. One left working with no mail only has its status settled."""
         for session_id in self.store.sessions_with_mail():
             self.wake(session_id)
+        for s in self.store.sessions_with_status("working"):
+            self.wake(s.id)
+
+    def sweep(self) -> None:
+        """Kicks sessions stuck between turns: mail no turn is taking, or a working
+        status with no turn behind it. Sessions that are closed or waiting on
+        someone are left alone."""
+        with_mail = set(self.store.sessions_with_mail())
+        for s in self.store.sessions():
+            if self.busy(s.id) or s.status.root in CLOSED or s.status.root in NEEDS_INPUT:
+                continue
+            if s.id in with_mail:
+                self.wake(s.id)
+            elif s.status.root == "working":
+                self._settle(s.id)
+
+    def start_sweeping(self, interval: float = SWEEP_INTERVAL) -> None:
+        """Starts the periodic sweep that kicks sessions stuck between turns."""
+        self._sweeping = asyncio.create_task(self._sweep_every(interval))
+
+    async def _sweep_every(self, interval: float) -> None:
+        while True:
+            await asyncio.sleep(interval)
+            try:
+                self.sweep()
+            except Exception:
+                log.exception("sweeping stuck sessions failed")
 
     async def idle(self) -> None:
         while self._turns or self._closing:
@@ -98,6 +134,9 @@ class Registry:
             )
 
     async def shutdown(self) -> None:
+        if self._sweeping is not None:
+            self._sweeping.cancel()
+            await asyncio.gather(self._sweeping, return_exceptions=True)
         for task in self._turns.values():
             task.cancel()
         await self.idle()
