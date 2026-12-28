@@ -1,6 +1,7 @@
 import asyncio
 import html
 import logging
+import re
 from collections.abc import Awaitable, Callable
 from contextlib import ExitStack
 from dataclasses import dataclass
@@ -96,6 +97,30 @@ def _shorten(text: str) -> str:
     return text if len(text) <= MAX_MESSAGE else text[: MAX_MESSAGE - 1] + "…"
 
 
+_URL = re.compile(r"https?://[^\s<>\"']+")
+
+
+def _linkify(text: str) -> str:
+    """Wraps the bare http(s) URLs in HTML-escaped text in <a> tags. Telegram
+    renders links only where the markup says so: under parse_mode HTML a bare
+    URL stays plain text, so a URL in the agent's message — a pull request, a
+    trace — would not be clickable. The text arrives escaped, and an escaped
+    URL is a valid href value as it stands, so the match is reused verbatim.
+    Trailing punctuation after a URL is not part of it."""
+
+    def wrap(match: re.Match) -> str:
+        url = match.group(0)
+        tail = ""
+        while url and url[-1] in ".,;:!?)]}'\"":
+            tail = url[-1] + tail
+            url = url[:-1]
+        if not url:
+            return match.group(0)
+        return f'<a href="{url}">{url}</a>{tail}'
+
+    return _URL.sub(wrap, text)
+
+
 class Telegram:
     """Messages pushes to a Telegram chat. With web_url, a push links the
     conversation in the browser client at <web_url>/sessions/<id>."""
@@ -107,7 +132,7 @@ class Telegram:
         self.client = httpx.AsyncClient(timeout=10)
 
     async def __call__(self, push: Push) -> None:
-        text = f"{html.escape(push.title)}\n{html.escape(push.message)}"
+        text = f"{html.escape(push.title)}\n{_linkify(html.escape(push.message))}"
         if self.web_url:
             url = html.escape(f"{self.web_url.rstrip('/')}/sessions/{push.session_id}", quote=True)
             text += f'\n<a href="{url}">{url}</a>'

@@ -170,6 +170,37 @@ async def test_telegram_escapes_the_message_so_markup_cannot_break_parsing():
     )
 
 
+async def test_telegram_linkifies_urls_in_the_message_so_they_are_clickable():
+    requests: list[httpx.Request] = []
+    telegram = Telegram("tok", "42", "https://bright.example")
+    telegram.client = httpx.AsyncClient(
+        transport=httpx.MockTransport(lambda r: requests.append(r) or httpx.Response(200))
+    )
+    await telegram(
+        Push(
+            session_id="s1",
+            attention="done",
+            title="Done",
+            message="PR opened: https://github.com/jackrr/bright-factory/pull/41. Trace at https://phoenix.example/traces?a=1&b=2",
+        )
+    )
+    await telegram.aclose()
+
+    [r] = requests
+    # A bare URL stays plain text under parse_mode HTML, so each one in the
+    # message gets its own <a> tag; the trailing period is not part of the link,
+    # and the escaped & in the query stays as it is in both the href and the text.
+    assert json.loads(r.content)["text"] == (
+        "Done\n"
+        'PR opened: <a href="https://github.com/jackrr/bright-factory/pull/41">'
+        "https://github.com/jackrr/bright-factory/pull/41</a>."
+        ' Trace at <a href="https://phoenix.example/traces?a=1&amp;b=2">'
+        "https://phoenix.example/traces?a=1&amp;b=2</a>\n"
+        '<a href="https://bright.example/sessions/s1">https://bright.example/sessions/s1</a>'
+    )
+    assert json.loads(r.content)["parse_mode"] == "HTML"
+
+
 async def test_telegram_without_a_web_url_omits_the_link():
     requests: list[httpx.Request] = []
     telegram = Telegram("tok", "42")
