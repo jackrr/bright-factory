@@ -92,6 +92,7 @@ Agents orchestrate other agents through the registry's MCP server at `/mcp` (str
 | `list_children` | | `Session[]` |
 | `ask_parent` | `question` | `Asked` |
 | `answer_child` | `question_id`, `answer` | `Answered` |
+| `close_session` | optional `status` | Text. |
 | `share_link` | `url`, optional `title`, `kind` | The posted `Message`. |
 | `list_loops` | | `Loop[]` |
 | `save_loop` | `loop` | The saved `Loop`. |
@@ -104,5 +105,6 @@ Agents orchestrate other agents through the registry's MCP server at `/mcp` (str
 - **Questions.** `ask_parent` returns right away, and the agent should end its turn. The asker goes to `waiting-on-parent`, and the question arrives as the parent's next message, a `question` part. From a top-level session it comes to me, and the session goes to `needs-me`. Questions are matched by id, so several can be open at once, and the asker keeps waiting between turns until all are answered. `answer_child` answers one of them; the answer arrives as the child's next message, an `answer` part. If the parent is closed, or closes before answering, the question comes to me instead, and the asker goes to `needs-me`.
 - **Links.** ACP carries only text, so an agent shares something to open (a playlist, a PR) with `share_link`. It posts a `link` part in the caller's own conversation right away, as its own `agent` message, ahead of the turn's text reply.
 - **Status.** When a child is closed by someone other than its parent, the parent gets a `status` part, unless the parent is closed too.
+- **Closing.** `close_session` closes the caller itself, as `done` (the default) or `failed`. Its tokens are revoked at once, as for any closed session; a loop session closed `done` is archived, so a finished loop run leaves the inbox on its own, and a failed one stays for me to look at. The loops' prompts tell their sessions to close themselves once their work succeeds.
 - **Skills.** `load_skill` reads one of the skills of the caller's harness, which its instructions name; any other name is a tool error that lists the caller's skills. See the root README.
 - **Loops.** Any session can list loops; each shows whether it is `seeded` from the registry config. Seeded loops cannot be saved over or deleted, and the call fails without asking me. Otherwise `save_loop` (create, or replace by name) and `delete_loop` ask me for approval first, as an `approval` part showing the new loop and, when replacing, the old one; the session is `needs-me` until I decide, and a denial is a tool error. A loop's sessions are top-level, with `origin` `loop`. See the root README.

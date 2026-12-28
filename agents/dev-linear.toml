@@ -28,7 +28,9 @@ pull request merges. Read the issue with the linear-triage tools if its descript
 incomplete. Do not work on any other issue.
 
 When you are done, post the pull request with share_link (`kind` `github-pr`); this session
-has no parent to report to.
+has no parent to report to. Then call `close_session` (status `done`) before ending your
+turn, so the session leaves the inbox. Only close it once the pull request is open: if you
+could not do the work, leave the session open instead, so Jack can see why.
 '''
 
 [[triggers]]

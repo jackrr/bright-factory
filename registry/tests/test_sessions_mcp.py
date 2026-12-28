@@ -63,6 +63,7 @@ def test_needs_a_session_token(client, registry):
         "list_children",
         "ask_parent",
         "answer_child",
+        "close_session",
         "share_link",
         "list_loops",
         "save_loop",
@@ -122,6 +123,28 @@ def test_closed_sessions_lose_their_token_and_reach(client, registry, harness):
     idle(client, registry)
     assert statuses(registry, child["id"]) == ["done"]
     assert harness.prompts(child["id"]) == [["t"]]
+
+
+def test_close_session_closes_the_caller_and_archives_loop_sessions(client, registry):
+    run = registry.create_session(ME, harness="fake", origin="loop")
+    token = client.portal.call(registry.issue_token, run.id)
+    mine = registry.create_session(ME, harness="fake")
+    mine_token = client.portal.call(registry.issue_token, mine.id)
+
+    assert "cannot close a session as 'sleeping'" in error(
+        client, token, "close_session", status="sleeping"
+    )
+    ok(client, token, "close_session")
+    idle(client, registry)
+
+    assert statuses(registry, run.id) == ["done"]
+    assert registry.store.archived(run.id) is True
+    assert rpc(client, token, "tools/list").status_code == 401
+
+    ok(client, mine_token, "close_session", status="failed")
+    idle(client, registry)
+    assert statuses(registry, mine.id) == ["failed"]
+    assert registry.store.archived(mine.id) is False
 
 
 def test_ask_parent_and_answer_child(client, registry, harness):
