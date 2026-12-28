@@ -10,6 +10,7 @@ from linear_triage.todos import capture, capture_for_agent, complete, start, upd
 
 TEAM = {
     "id": "team-1",
+    "key": "JAC",
     "timezone": "America/New_York",
     "labels": {
         "nodes": [
@@ -482,6 +483,103 @@ def test_unknown_issue_says_so():
 
     with pytest.raises(LinearError, match="no Linear issue JAC-999"):
         complete(client, TEAM, "JAC-999")
+
+
+TEAM_BRIGHT = {
+    "id": "team-2",
+    "key": "BRIGHT",
+    "timezone": "America/New_York",
+    "labels": {"nodes": []},
+    "projects": {"nodes": []},
+    "states": {
+        "nodes": [
+            {"id": "bright-state-backlog", "name": "Backlog", "type": "backlog", "position": 0},
+            {"id": "bright-state-todo", "name": "Todo", "type": "unstarted", "position": 1},
+            {"id": "bright-state-progress", "name": "In Progress", "type": "started", "position": 2},
+            {"id": "bright-state-done", "name": "Done", "type": "completed", "position": 3},
+        ]
+    },
+}
+
+BRIGHT_ISSUE = issue("BRIGHT-7", id="uuid-bright-7", team={"key": "BRIGHT"})
+
+
+def _team_handler(issue, updated):
+    def handler(body):
+        query = body["query"]
+        if "query Team" in query:
+            assert body["variables"]["key"] == "BRIGHT"
+            return {"data": {"teams": {"nodes": [TEAM_BRIGHT]}}}
+        if "issueUpdate" in query:
+            return {"data": {"issueUpdate": {"success": True, "issue": updated}}}
+        return {"data": {"issue": issue}}
+
+    return handler
+
+
+def test_start_resolves_the_state_from_the_issues_own_team():
+    started = {**BRIGHT_ISSUE, "state": {"name": "In Progress", "type": "started"}}
+
+    def handler(body):
+        query = body["query"]
+        if "query Team" in query:
+            assert body["variables"]["key"] == "BRIGHT"
+            return {"data": {"teams": {"nodes": [TEAM_BRIGHT]}}}
+        if "viewer" in query:
+            return {"data": {"viewer": {"id": "app-user-1", "name": "Bright"}}}
+        if "issueUpdate" in query:
+            return {"data": {"issueUpdate": {"success": True, "issue": started}}}
+        return {"data": {"issue": BRIGHT_ISSUE}}
+
+    client, requests = linear(handler)
+
+    start(client, TEAM, "BRIGHT-7")
+
+    assert requests[-1]["variables"] == {
+        "id": "uuid-bright-7",
+        "input": {"stateId": "bright-state-progress", "delegateId": "app-user-1"},
+    }
+
+
+def test_complete_resolves_the_state_from_the_issues_own_team():
+    done = {**BRIGHT_ISSUE, "state": {"name": "Done", "type": "completed"}}
+    client, requests = linear(_team_handler(BRIGHT_ISSUE, done))
+
+    todo = complete(client, TEAM, "BRIGHT-7")
+
+    assert requests[-1]["variables"]["input"] == {"stateId": "bright-state-done"}
+    assert todo.status == "Done"
+
+
+def test_update_resolves_status_from_the_issues_own_team():
+    client, requests = linear(_team_handler(BRIGHT_ISSUE, BRIGHT_ISSUE))
+
+    update(client, TEAM, "BRIGHT-7", status="todo")
+
+    assert requests[-1]["variables"]["input"] == {"stateId": "bright-state-todo"}
+
+
+def test_start_skips_the_team_lookup_when_the_issue_team_matches():
+    in_progress = {
+        **STAMPS,
+        "state": {"name": "In Progress", "type": "started"},
+        "team": {"key": "JAC"},
+    }
+
+    def handler(body):
+        query = body["query"]
+        assert "query Team" not in query, "the configured team should be reused, not refetched"
+        if "viewer" in query:
+            return {"data": {"viewer": {"id": "app-user-1", "name": "Bright"}}}
+        if "issueUpdate" in query:
+            return {"data": {"issueUpdate": {"success": True, "issue": in_progress}}}
+        return {"data": {"issue": STAMPS}}
+
+    client, requests = linear(handler)
+
+    start(client, TEAM, "JAC-200")
+
+    assert requests[-1]["variables"]["input"]["stateId"] == "state-progress"
 
 
 def test_update_clears_the_due_date():

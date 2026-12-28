@@ -70,7 +70,7 @@ async def test_poll_emits_eligible_issues_sorted_with_their_fields():
         "page-2": ([issue("JAC-3")], None),
     }
     api = FakeLinear(pages)
-    linear = Linear("client-id", "client-secret", transport=httpx.MockTransport(api))
+    linear = Linear("client-id", "client-secret", team_key="JAC", transport=httpx.MockTransport(api))
     events = []
     await linear.poll(events.append)
     await linear.aclose()
@@ -123,6 +123,23 @@ async def test_poll_uses_the_configured_team_label_and_status():
         "label": "dev-agent",
         "after": None,
     }
+
+
+async def test_poll_without_a_team_asks_for_the_whole_org_whatever_the_projects():
+    api = FakeLinear({None: ([issue("WED-4", project={"name": "Wedding"})], None)})
+    linear = Linear("id", "secret", transport=httpx.MockTransport(api))
+    events = []
+    await linear.poll(events.append)
+    await linear.aclose()
+
+    assert "team" not in api.requests[0]["query"]
+    assert api.requests[0]["variables"] == {
+        "state": "Todo",
+        "label": "agent-eligible",
+        "after": None,
+    }
+    assert [e.fields["identifier"] for e in events] == ["WED-4"]
+    assert events[0].fields["project"] == "Wedding"
 
 
 async def test_poll_refreshes_a_rejected_token_once():

@@ -1,6 +1,7 @@
 # The dev agent's Linear loop: starts a dev session for each unblocked issue in Todo
-# status labelled agent-eligible, as the [linear] source finds them, at most two at a
-# time. Archiving its session frees the ticket, so the next poll starts it again.
+# status labelled agent-eligible, whatever its project, as the [linear] source finds
+# them, at most two at a time. Archiving its session frees the ticket, so the next
+# poll starts it again.
 # Seed it as a [loop.dev-linear] in the registry config, e.g. in Nix:
 #   settings.loop.dev-linear = builtins.fromTOML (builtins.readFile ".../agents/dev-linear.toml");
 # Seeded, it changes only here: agents cannot edit or delete it.
@@ -11,9 +12,13 @@ max_concurrent = 2
 rerun_when_archived = true
 
 prompt = '''
-You are the dev agent working on Jack's Bright Factory repository, `jackrr/bright-factory`.
-Work on the Linear issue in the event below and open a pull request for it, following your
-instructions.
+You are the dev agent. Work on the Linear issue in the event below and open a pull request
+for it, following your instructions.
+
+The issue may be about any repository, in any project of Jack's Linear: work on the one
+the issue is about, which its title and description should name. If the issue does not
+say which repository to work on, or you cannot access it, do not guess: end your turn
+saying so.
 
 When you take the ticket, call `start_todo` with its identifier to assign it to the app and
 move it to In Progress. Branch off `main` using the ticket's suggested branch name

@@ -384,8 +384,23 @@ def test_linear_source_defaults_and_environment_credentials(tmp_path):
     )
 
     assert cfg.linear == config.LinearConfig(
-        "client-id", "client-secret", "JAC", "agent-eligible", "Todo", 300
+        "client-id", "client-secret", None, "agent-eligible", "Todo", 300
     )
+
+
+def test_linear_source_empty_team_key_polls_the_whole_org(tmp_path):
+    path = tmp_path / "registry.toml"
+    path.write_text('[linear]\nteam_key = ""\n')
+    cfg = config.load(
+        {
+            "BRIGHT_REGISTRY_CONFIG": str(path),
+            "STATE_DIRECTORY": str(tmp_path),
+            "LINEAR_CLIENT_ID": "client-id",
+            "LINEAR_CLIENT_SECRET": "client-secret",
+        }
+    )
+
+    assert cfg.linear.team_key is None
 
 
 def test_linear_source_settings_files_and_credentials(tmp_path):
