@@ -2,8 +2,10 @@ import asyncio
 
 import pytest
 from bright_protocol import Message, TextPart
+from fastapi.testclient import TestClient
 
 from bright_registry.harness import Turn, message_text
+from bright_registry.main import create_app
 from bright_registry.registry import ME, Forbidden, Registry, RegistryError
 from bright_registry.store import Store, now
 
@@ -446,3 +448,122 @@ async def test_mail_from_an_unfinished_turn_survives_restart(tmp_path, harness):
         "ok",
     ]
     assert second.store.sessions_with_mail() == []
+
+
+async def test_resume_settles_a_session_left_working_without_mail(tmp_path, harness):
+    """A kill after a turn's mail was acked, but before its status settled, leaves
+    the session working with nothing to run: resume settles it, not re-runs it."""
+    db = tmp_path / "registry.db"
+    first = Registry(Store(db), {"fake": harness})
+    s = first.create_session(ME, harness="fake")
+    first.store.enqueue(
+        Message(id="m1", session_id=s.id, role="user", created_at=now(), parts=[text("go")])
+    )
+    ids, _ = first.store.take_mailbox(s.id)
+    first.store.ack_mailbox(ids)
+    first.store.set_status(s.id, "working")
+
+    second = Registry(Store(db), {"fake": harness})
+    second.resume()
+    await second.idle()
+
+    assert status(second, s.id) == "idle"
+    assert harness.prompts(s.id) == []
+
+
+async def test_resume_reruns_the_turn_of_a_session_left_working(tmp_path, harness):
+    """A session the kill took mid-turn, its mail still unacked, is kicked on
+    restart: its turn runs again."""
+    db = tmp_path / "registry.db"
+    first = Registry(Store(db), {"fake": harness})
+    s = first.create_session(ME, harness="fake")
+    first.store.enqueue(
+        Message(id="m1", session_id=s.id, role="user", created_at=now(), parts=[text("go")])
+    )
+    first.store.take_mailbox(s.id)
+    first.store.set_status(s.id, "working")
+
+    second = Registry(Store(db), {"fake": harness})
+    second.resume()
+    await second.idle()
+
+    assert harness.prompts(s.id) == [["go"]]
+    assert status(second, s.id) == "idle"
+    assert second.store.sessions_with_mail() == []
+
+
+async def test_sweep_settles_a_session_left_working(registry, harness):
+    s = registry.create_session(ME, harness="fake")
+    registry.store.set_status(s.id, "working")
+
+    registry.sweep()
+
+    assert status(registry, s.id) == "idle"
+    assert harness.turns == []
+
+
+async def test_sweep_wakes_a_session_with_mail_no_turn_is_taking(registry, harness):
+    s = registry.create_session(ME, harness="fake")
+    registry.store.enqueue(
+        Message(id="m1", session_id=s.id, role="user", created_at=now(), parts=[text("go")])
+    )
+
+    registry.sweep()
+    await registry.idle()
+
+    assert harness.prompts(s.id) == [["go"]]
+    assert status(registry, s.id) == "idle"
+    assert registry.store.sessions_with_mail() == []
+
+
+async def test_sweep_leaves_a_busy_session_alone(registry, harness):
+    gate = asyncio.Event()
+
+    async def slow(turn):
+        await gate.wait()
+
+    s = registry.create_session(ME, harness="fake")
+    harness.behavior[s.id] = slow
+    registry.send(ME, s.id, [text("go")])
+    await asyncio.sleep(0)
+    registry.sweep()
+    gate.set()
+    await registry.idle()
+
+    assert harness.prompts(s.id) == [["go"]]
+    assert status(registry, s.id) == "idle"
+
+
+async def test_sweep_leaves_sessions_waiting_on_someone_alone(registry, harness):
+    s = registry.create_session(ME, harness="fake")
+    registry.store.set_status(s.id, "needs-me")
+    registry.store.enqueue(
+        Message(id="m1", session_id=s.id, role="user", created_at=now(), parts=[text("go")])
+    )
+
+    registry.sweep()
+    await registry.idle()
+
+    assert status(registry, s.id) == "needs-me"
+    assert harness.turns == []
+    assert registry.store.sessions_with_mail() == [s.id]
+
+
+async def test_sweep_leaves_closed_sessions_alone(registry, harness):
+    s = registry.create_session(ME, harness="fake")
+    registry.close(ME, s.id)
+    registry.store.enqueue(
+        Message(id="m1", session_id=s.id, role="user", created_at=now(), parts=[text("go")])
+    )
+
+    registry.sweep()
+    await registry.idle()
+
+    assert status(registry, s.id) == "done"
+    assert harness.turns == []
+
+
+def test_the_sweeper_stops_with_the_app(registry):
+    with TestClient(create_app(registry)):
+        assert registry._sweeping is not None and not registry._sweeping.done()
+    assert registry._sweeping.done()
