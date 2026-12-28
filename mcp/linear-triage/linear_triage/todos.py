@@ -249,7 +249,7 @@ def update(
             raise LinearError("give due_date or clear_due_date, not both")
         input["dueDate"] = None
     if status:
-        input["stateId"] = _state_id(team, status)
+        input["stateId"] = _state_id(_issue_team(client, team, issue), status)
     if contexts is not None:
         others = [
             label["id"]
@@ -265,7 +265,7 @@ def update(
 def start(client: LinearClient, team: dict[str, Any], identifier: str) -> Todo:
     issue = client.issue(identifier)
     viewer = client.viewer()
-    in_progress = _started_state(team)
+    in_progress = _started_state(_issue_team(client, team, issue))
     updated = client.update_issue(
         issue["id"], {"stateId": in_progress["id"], "delegateId": viewer["id"]}
     )
@@ -273,14 +273,29 @@ def start(client: LinearClient, team: dict[str, Any], identifier: str) -> Todo:
 
 
 def complete(client: LinearClient, team: dict[str, Any], identifier: str) -> Todo:
+    issue = client.issue(identifier)
     done = min(
-        (s for s in team["states"]["nodes"] if s["type"] == "completed"),
+        (
+            s
+            for s in _issue_team(client, team, issue)["states"]["nodes"]
+            if s["type"] == "completed"
+        ),
         key=lambda s: s["position"],
         default=None,
     )
     if done is None:
         raise LinearError("the team has no completed status")
     return update(client, team, identifier, status=done["name"])
+
+
+def _issue_team(client: LinearClient, team: dict[str, Any], issue: dict[str, Any]) -> dict[str, Any]:
+    """Linear's workflow states are team-scoped, so a ticket's status must be resolved
+    from the ticket's own team rather than the configured one. Falls back to the
+    configured team when Linear doesn't say which team the ticket belongs to."""
+    key = (issue.get("team") or {}).get("key")
+    if not key or key == team.get("key"):
+        return team
+    return client.team(key)
 
 
 def _started_state(team: dict[str, Any]) -> dict[str, Any]:

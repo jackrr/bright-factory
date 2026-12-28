@@ -24,6 +24,7 @@ ISSUE_FIELDS = """
   branchName
   state { name type }
   project { name }
+  team { key }
   labels(first: 20) { nodes { id name parent { name } } }
 """
 
@@ -32,6 +33,7 @@ query Team($key: String!) {
   teams(first: 1, filter: { key: { eq: $key } }) {
     nodes {
       id
+      key
       timezone
       labels(first: 50) { nodes { id name parent { name } } }
       projects(first: 50) { nodes { id name description status { type } } }
