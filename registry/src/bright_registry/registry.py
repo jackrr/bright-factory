@@ -24,7 +24,7 @@ from opentelemetry.trace import Link
 
 from bright_registry import tracing
 from bright_registry.bus import Bus
-from bright_registry.harness import Harness, Turn, message_text, no_env
+from bright_registry.harness import Harness, Turn, TurnCutOff, message_text, no_env
 from bright_registry.skills import Skill
 from bright_registry.store import Event, Question, Store, now
 
@@ -460,6 +460,15 @@ class Registry:
                     await self._turn(session_id, [e.message for e in events], note, links)
                 except asyncio.CancelledError:
                     raise
+                except TurnCutOff as e:
+                    # The agent was cut off mid-turn — stopped without the user asking
+                    # it to, e.g. a rebuild killed it — so the turn ended with no reply.
+                    # Keep the mail unacked: resume()/sweep() re-runs the turn rather
+                    # than the message being silently dropped.
+                    log.warning(
+                        "session %s: %s; keeping its mail to re-run the turn", session_id, e
+                    )
+                    return
                 except Exception:
                     log.exception("turn failed for session %s", session_id)
                     self.store.ack_mailbox(ids)

@@ -190,6 +190,42 @@ async def test_halt_cancels_the_agent_turn(podman):
     await registry.shutdown()
 
 
+async def test_a_turn_cut_off_without_a_reply_is_re_run(podman):
+    registry = Registry(Store(), {"echo": echo_harness(podman)})
+    s = registry.create_session(ME, harness="echo", task=[TextPart(type="text", text="cut off")])
+    await registry.idle()
+
+    assert replies(registry, s.id) == []
+    assert registry.session(s.id).status.root == "idle"
+
+    # The cut-off turn's mail is kept, so a sweep re-runs the turn.
+    registry.sweep()
+    await registry.idle()
+
+    assert replies(registry, s.id) == [f"{SESSIONS} cut off"]
+    assert registry.session(s.id).status.root == "idle"
+    await registry.shutdown()
+
+
+async def test_a_halted_turn_is_not_re_run(podman):
+    registry = Registry(Store(), {"echo": echo_harness(podman)})
+    s = registry.create_session(ME, harness="echo", task=[TextPart(type="text", text="wait")])
+    with registry.bus.subscribe() as live:
+        async for event in live:
+            if getattr(event, "text", None) == "partial":
+                break
+    await registry.halt(s.id)
+    await registry.idle()
+
+    assert replies(registry, s.id) == ["partial"]
+    registry.sweep()
+    await registry.idle()
+
+    # The user stopped the turn, so its mail is acked and nothing re-runs it.
+    assert replies(registry, s.id) == ["partial"]
+    await registry.shutdown()
+
+
 async def test_mail_sent_mid_turn_is_marked_as_sent_mid_turn(podman):
     registry = Registry(Store(), {"echo": echo_harness(podman)})
     s = registry.create_session(ME, harness="echo")

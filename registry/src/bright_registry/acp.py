@@ -28,6 +28,7 @@ from acp.schema import (
     ElicitationMode,
     Implementation,
     PermissionOption,
+    PromptResponse,
     TextContentBlock,
     ToolCallProgress,
     ToolCallStart,
@@ -38,7 +39,7 @@ from opentelemetry import context, trace
 from opentelemetry.trace import Span, StatusCode
 
 from bright_registry import elicitation, tracing
-from bright_registry.harness import Turn, message_text
+from bright_registry.harness import Turn, TurnCutOff, message_text
 from bright_registry.egress import Egress
 from bright_registry.sandbox import PLACEHOLDER, McpServer, Sandbox, agent_env, client_env
 
@@ -143,9 +144,13 @@ class AcpHarness:
     _agents: dict[str, _Agent] = field(default_factory=dict, init=False)
     _unprompted: dict[str, bool] = field(default_factory=dict, init=False)
     """Sessions whose turn has not yet prompted the agent, and whether it was halted meanwhile."""
+    _cancelling: set[str] = field(default_factory=set, init=False)
+    """Sessions whose turn the user asked to stop. A "cancelled" stop reason from one
+    of them is expected; from any other the turn was cut off."""
 
     async def run_turn(self, turn: Turn) -> None:
         self._unprompted[turn.session.id] = False
+        self._cancelling.discard(turn.session.id)
         agent = self._agents.get(turn.session.id)
         if agent is not None:
             # Each turn is its own trace: point the agent's egress at this turn's root.
@@ -165,6 +170,7 @@ class AcpHarness:
                 replay = turn.history()
         on_span = (lambda ctx: agent.point(tracing.traceparent(ctx))) if agent.root else None
         tool_spans = _ToolSpans(context.get_current(), on_span)
+        result: PromptResponse | None = None
         try:
             agent.client.take_reply()
             agent.client.on_chunk = turn.emit_delta
@@ -187,7 +193,16 @@ class AcpHarness:
             if self._unprompted.pop(turn.session.id):
                 await asyncio.sleep(0)  # the prompt goes out before the cancel
                 await agent.conn.cancel(session_id=agent.acp_session_id)
-            await prompt
+            result = await prompt
+        except ConnectionError as e:
+            # The agent's connection went away mid-turn — e.g. a rebuild killed its
+            # process — so the turn ended with no reply. Drop the dead agent so a
+            # re-run starts a fresh one, and unless the user stopped the turn, raise
+            # so the mail is kept and the turn is re-run rather than dropped.
+            await self._stop(turn.session.id)
+            if turn.session.id not in self._cancelling:
+                raise TurnCutOff(turn.session.id, "the agent connection went away") from e
+            return
         except BaseException:
             await self._stop(turn.session.id)
             raise
@@ -196,10 +211,26 @@ class AcpHarness:
             agent.client.ask = _unanswered
             tool_spans.end_all()
             agent.point(None)
+        if turn.session.id not in self._cancelling and (
+            result is None or result.stop_reason == "cancelled"
+        ):
+            # The agent ended the turn without the user asking it to — it was told to
+            # stop, or exited first — so there is no reply. Raise so the mail is kept
+            # and the turn is re-run instead of an empty reply passing for a finished
+            # one, which is what silently dropped these turns.
+            raise TurnCutOff(
+                turn.session.id,
+                "the agent stopped with no reply"
+                if result is None
+                else f"the agent stopped with {result.stop_reason!r}",
+            )
         if reply := agent.client.take_reply():
             turn.emit([TextPart(type="text", text=reply)])
 
     async def cancel(self, session_id: str) -> None:
+        # Remember the user asked for this turn to stop, so a "cancelled" stop reason
+        # (or a connection that goes away with it) is not mistaken for a cut-off.
+        self._cancelling.add(session_id)
         if session_id in self._unprompted:
             self._unprompted[session_id] = True
         elif agent := self._agents.get(session_id):
@@ -207,6 +238,7 @@ class AcpHarness:
 
     async def close(self, session_id: str) -> None:
         """The session is over: stops its agent and removes its sandbox."""
+        self._cancelling.discard(session_id)
         await self._stop(session_id)
         await self.sandbox.remove(session_id)
 

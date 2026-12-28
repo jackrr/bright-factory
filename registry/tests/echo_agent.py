@@ -25,6 +25,7 @@ class EchoAgent:
         self.conn = conn
         self.mcp: dict[str, Any] = {}
         self.cancelled = asyncio.Event()
+        self.cut_off: set[str] = set()
 
     async def initialize(
         self, protocol_version: int, client_capabilities=None, **kwargs: Any
@@ -56,6 +57,13 @@ class EchoAgent:
             )
             await self.cancelled.wait()
             return PromptResponse(stop_reason="cancelled")
+        if texts == "cut off":
+            # A turn the agent ends with no reply and no cancel from the user, as a
+            # rebuild killing its process mid-turn does. The first one just ends; a
+            # re-run gets through, so a test can tell a re-run from a dropped turn.
+            if session_id not in self.cut_off:
+                self.cut_off.add(session_id)
+                return PromptResponse(stop_reason="cancelled")
         if texts.startswith("may I "):
             r = await self.conn.request_permission(
                 session_id=session_id,

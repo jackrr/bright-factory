@@ -4,7 +4,7 @@ import pytest
 from bright_protocol import Message, TextPart
 from fastapi.testclient import TestClient
 
-from bright_registry.harness import Turn, message_text
+from bright_registry.harness import Turn, TurnCutOff, message_text
 from bright_registry.main import create_app
 from bright_registry.registry import ME, Forbidden, Registry, RegistryError
 from bright_registry.store import Store, now
@@ -499,6 +499,43 @@ async def test_resume_reruns_the_turn_of_a_session_left_working(tmp_path, harnes
 
     assert harness.prompts(s.id) == [["go"]]
     assert status(second, s.id) == "idle"
+    assert second.store.sessions_with_mail() == []
+
+
+async def test_a_cut_off_turn_keeps_its_mail_and_is_re_run(tmp_path, harness):
+    """A turn the agent cut off without the user stopping it — e.g. a rebuild killed
+    it mid-turn — leaves its mail unacked: the session isn't failed, and a resume or
+    a sweep re-runs the turn instead of the mail being dropped."""
+    db = tmp_path / "registry.db"
+    first = Registry(Store(db), {"fake": harness})
+    s = first.create_session(ME, harness="fake", task=[text("go")])
+
+    async def cut_off(turn):
+        raise TurnCutOff(turn.session.id)
+
+    harness.behavior[s.id] = cut_off
+    await first.idle()
+
+    assert status(first, s.id) == "idle"
+    assert first.store.sessions_with_mail() == [s.id]
+    await first.shutdown()
+
+    second = Registry(Store(db), {"fake": harness})
+    second.resume()
+    await second.idle()
+
+    # The re-run is cut off again, and the mail is still kept.
+    assert harness.prompts(s.id) == [["go"], ["go"]]
+    assert second.store.sessions_with_mail() == [s.id]
+
+    async def ok(turn):
+        turn.emit([text("ok")])
+
+    harness.behavior[s.id] = ok
+    second.sweep()
+    await second.idle()
+
+    assert [message_text(e.message) for e in second.transcript(s.id)] == ["go", "ok"]
     assert second.store.sessions_with_mail() == []
 
 
