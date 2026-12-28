@@ -354,6 +354,16 @@ async def test_closing_a_loop_session_done_archives_it(registry, harness):
     assert registry.store.archived(mine.id) is False
 
 
+async def test_a_loop_session_closing_itself_done_archives_it(registry, harness):
+    run = registry.create_session(ME, harness="fake", origin="loop")
+
+    registry.close(run.id, run.id)
+    await registry.idle()
+
+    assert status(registry, run.id) == "done"
+    assert registry.store.archived(run.id) is True
+
+
 async def test_closed_parent_is_not_reopened_by_a_child_closing(registry, harness):
     top = registry.create_session(ME, harness="fake")
     child = registry.create_session(top.id, harness="fake")

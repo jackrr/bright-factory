@@ -96,6 +96,16 @@ def create(
             return Answered(message_id=registry().answer(_caller(ctx), question_id, answer).id)
 
     @server.tool()
+    async def close_session(ctx: Context, status: str = "done") -> str:
+        """Close this session, ending its work: status is done (the default) when it
+        finished well, failed otherwise. Its token is revoked at once. A loop session
+        closed done leaves the inbox on its own; a failed one stays for me to look at."""
+        with _tool_errors():
+            caller = _caller(ctx)
+            registry().close(caller, caller, status)
+            return f"session closed as {status}"
+
+    @server.tool()
     async def share_link(
         url: str, ctx: Context, title: str | None = None, kind: str | None = None
     ) -> Message:
