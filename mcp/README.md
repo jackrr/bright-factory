@@ -5,3 +5,4 @@ MCP servers for the agents. Each runs as a service of its own, serving MCP over 
 - [`movies/`](movies/): the movie watchlist and recommendations.
 - [`linear-triage/`](linear-triage/): todo capture and triage in Linear.
 - [`jellyfin-mcp/`](jellyfin-mcp/): the Jellyfin music library, mine and my friend's: search, playlists, tags and scans.
+- [`web-search/`](web-search/): web search with Brave Search, for the assistant and coding agents.
