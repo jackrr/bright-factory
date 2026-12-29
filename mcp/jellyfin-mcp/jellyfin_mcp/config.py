@@ -11,6 +11,7 @@ class Config:
     my_libraries: tuple[str, ...]
     friend_libraries: tuple[str, ...]
     link_command: str = ""
+    token: str = ""
 
 
 def _names(value: str) -> tuple[str, ...]:
@@ -34,4 +35,5 @@ def load_config() -> Config:
         my_libraries=_names(os.environ.get("JELLYFIN_MY_LIBRARIES") or "Music"),
         friend_libraries=_names(os.environ.get("JELLYFIN_FRIEND_LIBRARIES", "")),
         link_command=os.environ.get("JELLYFIN_LINK_COMMAND", ""),
+        token=_secret("MCP_TOKEN"),
     )

@@ -38,5 +38,6 @@ Tags are kept in Jellyfin's database, not written to the files. Jellyfin's item 
 - `JELLYFIN_MY_LIBRARIES`: my music libraries by name, comma separated; default `Music`.
 - `JELLYFIN_FRIEND_LIBRARIES`: the friend's music libraries by name, comma separated; default none.
 - `JELLYFIN_LINK_COMMAND`: the command `link_album` runs, split like a shell command line, e.g. `ssh -i <key> -o BatchMode=yes <user>@<media host>`; without it linking is off.
+- `MCP_TOKEN`: a bearer token every request must carry, when the server is reachable beyond its socket, e.g. through Tailscale Funnel for one user; without it any request that can open the socket gets through. A credential or an environment variable.
 
-It serves MCP over HTTP at `/mcp`, stateless, on the unix socket systemd passes it (socket activation); the NixOS module's `services.bright-registry.mcp.<name>` runs it so. A secret variable can instead be a systemd credential of the same name, which it reads first. Tests run offline: `uv run pytest mcp/jellyfin-mcp`.
+It serves MCP over HTTP at `/mcp`, stateless, on the unix socket systemd passes it (socket activation); the NixOS module's `services.bright-registry.mcp.<name>` runs it so. With `MCP_TOKEN` set, every request must carry `Authorization: Bearer <token>` or gets a 401. A secret variable can instead be a systemd credential of the same name, which it reads first. Tests run offline: `uv run pytest mcp/jellyfin-mcp`.
