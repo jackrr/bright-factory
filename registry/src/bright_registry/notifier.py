@@ -15,7 +15,7 @@ from bright_registry.registry import Registry
 log = logging.getLogger(__name__)
 
 TITLES = {"needs-me": "Needs you", "done": "Done", "failed": "Failed"}
-MAX_MESSAGE = 500
+SUMMARY_MAX = 300
 
 
 @dataclass(frozen=True)
@@ -25,6 +25,7 @@ class Push:
     attention: str
     title: str
     message: str
+    """A concise summary of the agent's last message, empty when it has none."""
 
 
 Send = Callable[[Push], Awaitable[None]]
@@ -80,7 +81,7 @@ class Notifier:
             session_id=root.id,
             attention=attention,
             title=TITLES[attention],
-            message=_shorten(message_text(last) if last else TITLES[attention]),
+            message=_summary(message_text(last)) if last else "",
         )
         task = asyncio.create_task(self._send(push))
         self._sending.add(task)
@@ -93,8 +94,45 @@ class Notifier:
             log.exception("push failed for session %s", push.session_id)
 
 
-def _shorten(text: str) -> str:
-    return text if len(text) <= MAX_MESSAGE else text[: MAX_MESSAGE - 1] + "…"
+_MD_LINK = re.compile(r"\[([^\]]*)\]\(([^)\s]+)\)")
+_MD_IMAGE = re.compile(r"!\[([^\]]*)\]\([^)\s]+\)")
+_FENCE_LINE = re.compile(r"^\s*(?:```|~~~)[^\n]*$", re.M)
+_HEADING = re.compile(r"^\s*#{1,6}\s*", re.M)
+_QUOTE = re.compile(r"^\s*>\s?", re.M)
+_LIST_MARKER = re.compile(r"^(\s*)[-*+]\s+", re.M)
+_SENTENCE_END = re.compile(r"[.!?](?=\s|$)")
+
+
+def _summary(text: str) -> str:
+    """The agent's message as a short note for a push: markdown stripped,
+    whitespace collapsed, and cut at a sentence or word boundary under
+    SUMMARY_MAX, so the notification reads as a line or two rather than the
+    wall of text the agent wrote for the transcript. A cut lands before a
+    partial word, so a URL straddling the limit is dropped, not broken."""
+
+    def link(m: re.Match) -> str:
+        label, url = m.group(1), m.group(2)
+        return url if label.strip() == url else f"{label} ({url})"
+
+    text = _MD_IMAGE.sub(r"\1", text)
+    text = _MD_LINK.sub(link, text)
+    text = _FENCE_LINE.sub("", text)
+    text = _HEADING.sub("", text)
+    text = _QUOTE.sub("", text)
+    text = _LIST_MARKER.sub(r"\1", text)
+    text = text.replace("**", "").replace("__", "").replace("~~", "").replace("`", "")
+    text = re.sub(r"(?<!\w)\*(?=\S)(.+?)(?<=\S)\*(?!\w)", r"\1", text, flags=re.S)
+    text = re.sub(r"(?<!\w)_(?=\S)(.+?)(?<=\S)_(?!\w)", r"\1", text, flags=re.S)
+    text = re.sub(r"\s+", " ", text).strip()
+    if len(text) <= SUMMARY_MAX:
+        return text
+    head = text[:SUMMARY_MAX]
+    # Keep whole sentences while there is room; otherwise keep whole words.
+    ends = [m.end() for m in _SENTENCE_END.finditer(head)]
+    cut = ends[-1] if ends and ends[-1] >= 40 else head.rfind(" ")
+    if cut <= 0:
+        cut = SUMMARY_MAX
+    return text[:cut].rstrip() + "…"
 
 
 _URL = re.compile(r"https?://[^\s<>\"']+")
@@ -122,8 +160,11 @@ def _linkify(text: str) -> str:
 
 
 class Telegram:
-    """Messages pushes to a Telegram chat. With web_url, a push links the
-    conversation in the browser client at <web_url>/sessions/<id>."""
+    """Messages pushes to a Telegram chat. With web_url, a push carries the
+    conversation as an inline-keyboard button linking <web_url>/sessions/<id>
+    in the browser client. Telegram renders those buttons natively, so the
+    link is clickable whatever the message text does, and the body stays
+    free of a bare URL line."""
 
     def __init__(self, bot_token: str, chat_id: str, web_url: str | None = None):
         self.url = f"https://api.telegram.org/bot{bot_token}/sendMessage"
@@ -132,14 +173,22 @@ class Telegram:
         self.client = httpx.AsyncClient(timeout=10)
 
     async def __call__(self, push: Push) -> None:
-        text = f"{html.escape(push.title)}\n{_linkify(html.escape(push.message))}"
+        text = f"<b>{html.escape(push.title)}</b>"
+        if push.message:
+            text += f"\n{_linkify(html.escape(push.message))}"
+        payload: dict = {"chat_id": self.chat_id, "text": text, "parse_mode": "HTML"}
         if self.web_url:
-            url = html.escape(f"{self.web_url.rstrip('/')}/sessions/{push.session_id}", quote=True)
-            text += f'\n<a href="{url}">{url}</a>'
-        r = await self.client.post(
-            self.url,
-            json={"chat_id": self.chat_id, "text": text, "parse_mode": "HTML"},
-        )
+            payload["reply_markup"] = {
+                "inline_keyboard": [
+                    [
+                        {
+                            "text": "Open conversation",
+                            "url": f"{self.web_url.rstrip('/')}/sessions/{push.session_id}",
+                        }
+                    ]
+                ]
+            }
+        r = await self.client.post(self.url, json=payload)
         r.raise_for_status()
 
     async def aclose(self) -> None:

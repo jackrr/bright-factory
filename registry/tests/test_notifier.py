@@ -6,7 +6,7 @@ import pytest
 from test_registry import FakeHarness, text
 
 from bright_registry import config
-from bright_registry.notifier import Notifier, Telegram, Push
+from bright_registry.notifier import SUMMARY_MAX, Notifier, Telegram, Push, _summary
 from bright_registry.registry import ME, Registry
 from bright_registry.store import Store
 
@@ -110,6 +110,30 @@ async def test_pushes_failed(registry, harness, pushes):
     assert [p.attention for p in pushes] == ["failed"]
 
 
+async def test_push_summarizes_a_dense_agent_message(registry, harness, pushes):
+    dense = (
+        "**Done.** Opened [the PR](https://github.com/jackrr/bright-factory/pull/62).\n\n"
+        + "It changes the notifier so that pushes are short. " * 10
+    )
+
+    async def work(turn):
+        turn.emit([text(dense)])
+
+    s = registry.create_session(ME, harness="fake")
+    harness.behavior[s.id] = work
+    registry.send(ME, s.id, [text("go")])
+    await settle(registry)
+    assert len(pushes) == 1
+    (push,) = pushes
+    assert push.attention == "done"
+    assert push.message.startswith(
+        "Done. Opened the PR (https://github.com/jackrr/bright-factory/pull/62)."
+    )
+    assert push.message.endswith("…")
+    assert len(push.message) <= SUMMARY_MAX + 1
+    assert "**" not in push.message
+
+
 async def test_done_pushes_only_for_sessions_i_started(registry, pushes):
     mine = registry.create_session(ME, harness="fake", task=[text("hi")])
     registry.create_session(ME, harness="fake", task=[text("hi")], origin="loop")
@@ -132,7 +156,7 @@ async def test_loop_sessions_still_push_needs_me_but_not_done(registry, harness,
     assert [p.attention for p in pushes] == ["needs-me"]
 
 
-async def test_telegram_deep_links_to_the_conversation():
+async def test_telegram_offers_the_conversation_as_a_button():
     requests: list[httpx.Request] = []
     telegram = Telegram("tok", "42", "https://bright.example/")
     telegram.client = httpx.AsyncClient(
@@ -145,10 +169,18 @@ async def test_telegram_deep_links_to_the_conversation():
 
     [r] = requests
     assert str(r.url) == "https://api.telegram.org/bottok/sendMessage"
+    # The conversation link is an inline-keyboard button: Telegram renders it
+    # natively, so it is clickable whatever the message text does, and the
+    # body carries no bare URL line of its own.
     assert json.loads(r.content) == {
         "chat_id": "42",
-        "text": 'Needs you\nok to buy?\n<a href="https://bright.example/sessions/s1">https://bright.example/sessions/s1</a>',
+        "text": "<b>Needs you</b>\nok to buy?",
         "parse_mode": "HTML",
+        "reply_markup": {
+            "inline_keyboard": [
+                [{"text": "Open conversation", "url": "https://bright.example/sessions/s1"}]
+            ]
+        },
     }
 
 
@@ -165,8 +197,10 @@ async def test_telegram_escapes_the_message_so_markup_cannot_break_parsing():
 
     [r] = requests
     assert json.loads(r.content)["text"] == (
-        "Failed\na &lt; b &amp; c &gt; d\n"
-        '<a href="https://bright.example/sessions/s1">https://bright.example/sessions/s1</a>'
+        "<b>Failed</b>\na &lt; b &amp; c &gt; d"
+    )
+    assert json.loads(r.content)["reply_markup"]["inline_keyboard"][0][0]["url"] == (
+        "https://bright.example/sessions/s1"
     )
 
 
@@ -188,15 +222,15 @@ async def test_telegram_linkifies_urls_in_the_message_so_they_are_clickable():
 
     [r] = requests
     # A bare URL stays plain text under parse_mode HTML, so each one in the
-    # message gets its own <a> tag; the trailing period is not part of the link,
-    # and the escaped & in the query stays as it is in both the href and the text.
+    # message gets its own <a> tag; the trailing period is not part of the
+    # link, and the escaped & in the query stays as it is in both the href
+    # and the text. The conversation link is the button, not a text line.
     assert json.loads(r.content)["text"] == (
-        "Done\n"
+        "<b>Done</b>\n"
         'PR opened: <a href="https://github.com/jackrr/bright-factory/pull/41">'
         "https://github.com/jackrr/bright-factory/pull/41</a>."
         ' Trace at <a href="https://phoenix.example/traces?a=1&amp;b=2">'
-        "https://phoenix.example/traces?a=1&amp;b=2</a>\n"
-        '<a href="https://bright.example/sessions/s1">https://bright.example/sessions/s1</a>'
+        "https://phoenix.example/traces?a=1&amp;b=2</a>"
     )
     assert json.loads(r.content)["parse_mode"] == "HTML"
 
@@ -211,7 +245,39 @@ async def test_telegram_without_a_web_url_omits_the_link():
     await telegram.aclose()
 
     [r] = requests
-    assert json.loads(r.content) == {"chat_id": "42", "text": "Done\nok", "parse_mode": "HTML"}
+    assert json.loads(r.content) == {
+        "chat_id": "42",
+        "text": "<b>Done</b>\nok",
+        "parse_mode": "HTML",
+    }
+
+
+def test_summary_strips_markdown_and_leaves_a_short_message_alone():
+    assert _summary("Done. The PR is open.") == "Done. The PR is open."
+    assert (
+        _summary("**Done.** Opened [the PR](https://x.dev/p).\n\n- opened it\n- merged it")
+        == "Done. Opened the PR (https://x.dev/p). opened it merged it"
+    )
+
+
+def test_summary_cuts_a_long_message_at_a_word_boundary():
+    summary = _summary("Short first sentence. " + "tail " * 100)
+    assert summary.startswith("Short first sentence.")
+    assert summary.endswith("…")
+    assert len(summary) <= SUMMARY_MAX + 1
+    assert not summary[:-1].endswith("tai")
+
+
+def test_summary_cuts_a_long_message_at_a_sentence_boundary():
+    summary = _summary("First sentence here. " + "More detail. " * 60)
+    assert summary.endswith("…")
+    assert len(summary) <= SUMMARY_MAX + 1
+    assert summary.count(".") >= 2
+
+
+def test_summary_drops_a_url_the_cut_would_break():
+    summary = _summary("x" * 50 + " https://example.dev/" + "y" * 400)
+    assert summary == "x" * 50 + "…"
 
 
 def test_telegram_config(tmp_path):

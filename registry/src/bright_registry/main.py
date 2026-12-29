@@ -1,5 +1,6 @@
 import argparse
 import json
+import logging
 import os
 import secrets
 import sqlite3
@@ -21,6 +22,8 @@ from bright_registry.loops import Loops, Source
 from bright_registry.notifier import Notifier, Telegram
 from bright_registry.registry import Registry
 from bright_registry.store import Store
+
+log = logging.getLogger(__name__)
 
 
 def create_app(
@@ -50,6 +53,10 @@ def create_app(
             if cfg.telegram:
                 if cfg.telegram.bot_token is None:
                     raise ValueError("[telegram] needs bot_token_file")
+                if not cfg.web_url:
+                    log.warning(
+                        "[telegram] web_url is not set; pushes will not link the conversation"
+                    )
                 telegram = Telegram(cfg.telegram.bot_token, cfg.telegram.chat_id, cfg.web_url)
                 notifier = Notifier(reg, telegram)
                 notifier.start()
