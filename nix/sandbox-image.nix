@@ -47,6 +47,10 @@ pkgs.dockerTools.streamLayeredImage {
     mkdir -p home/agent tmp
     chown 1000:1000 home/agent
     chmod 1777 tmp
+    # Prebuilt, non-Nix binaries carry /lib64/ld-linux-x86-64.so.2 as their interpreter
+    # (workerd, from npm, for one); Nix's glibc keeps the loader in lib/, so make it
+    # findable at /lib64 too, for images that link glibc in via `packages`.
+    ln -sfn lib lib64
   '';
   enableFakechroot = false;
   config = {

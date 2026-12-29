@@ -82,7 +82,10 @@
       lib.devSandboxImage = hostPkgs: { packages ? [ ], ... }@args:
         self.lib.sandboxImage hostPkgs (args // {
           name = args.name or "bright-dev";
-          packages = dev.packages ++ packages;
+          # glibc, so prebuilt binaries from npm run: workerd, which the Astro Cloudflare
+          # adapter spawns to prerender, needs /lib64/ld-linux-x86-64.so.2, which
+          # sandbox-image.nix exposes once glibc is linked into the image's /lib.
+          packages = dev.packages ++ [ hostPkgs.glibc ] ++ packages;
           env = dev.env // {
             # Chromium finds no fonts without it, outside NixOS
             FONTCONFIG_FILE = "${pkgs.makeFontsConf { fontDirectories = [ pkgs.dejavu_fonts ]; }}";

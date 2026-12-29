@@ -26,6 +26,16 @@ services.bright-registry.sandbox.images.dev = bright-factory.lib.devSandboxImage
 
 It is tagged `localhost/bright-dev:latest`.
 
+The image also carries glibc, with the image root's `/lib64` linked to `/lib`, so prebuilt,
+non-Nix binaries from npm run: `workerd`, which `@cloudflare/vite-plugin` spawns to prerender
+an Astro site, fails with `spawn ... ENOENT` without it.
+
+Playwright's Chromium is baked in at the revision of this flake's nixpkgs' `playwright-driver`
+(chromium-1255, which `@playwright/test` 1.65.x uses), and `PLAYWRIGHT_BROWSERS_PATH` points
+there, so a repo pinned to that Playwright version runs its browser tests as they are. One
+pinned to another version needs `npx playwright install`, which wants `cdn.playwright.dev` in
+the harness's `allow` (a line in the nixos-niri config).
+
 ### 2. GitHub App
 
 The dev agent acts as a GitHub App of its own, not the [loops](../../README.md#loops)', so the
