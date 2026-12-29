@@ -94,7 +94,9 @@ harness.opencode.env.OPENCODE_CONFIG_CONTENT = builtins.toJSON {
 
 ### MCP servers
 
-`services.bright-registry.mcp.<name>` runs an MCP server as a service of its own, `bright-mcp-<name>.service`, with nothing of the registry's: a dynamic user, its own credentials and environment, and `/var/lib/bright-mcp-<name>` as its state directory and `HOME`. systemd starts it on the first request to its socket, `/run/bright-mcp/<name>.sock`, which only the registry (in the `bright-mcp` group) can open. The module also sets `settings.mcp.<name>` to reach it there, and agents reach it through their sandbox's proxy as `mcp-<name>`. Options: `package`; `command`, default `<name>`; `environment`; `credentials`, secret files by credential name, which the in-repo servers read like the variable of the same name; `path`, packages on its PATH; `serviceConfig`, extra unit settings. A server can serve many sessions at once, statelessly; its tool calls run in parallel.
+`services.bright-registry.mcp.<name>` runs an MCP server as a service of its own, `bright-mcp-<name>.service`, with nothing of the registry's: a dynamic user, its own credentials and environment, and `/var/lib/bright-mcp-<name>` as its state directory and `HOME`. systemd starts it on the first request to its socket, `/run/bright-mcp/<name>.sock`, which only the registry (in the `bright-mcp` group) can open. The module also sets `settings.mcp.<name>` to reach it there, and agents reach it through their sandbox's proxy as `mcp-<name>`. Options: `package`; `command`, default `<name>`; `agents`, whether every harness's agents get it; `environment`; `credentials`, secret files by credential name, which the in-repo servers read like the variable of the same name; `path`, packages on its PATH; `serviceConfig`, extra unit settings. A server can serve many sessions at once, statelessly; its tool calls run in parallel.
+
+With `agents = false` a server is not for the registry's agents: the unit and its socket stay, but nothing advertises it, so only a front you point at the socket can reach it. Tailscale Funnel is the least work — `sudo tailscale funnel unix:/run/bright-mcp/<name>.sock` serves the socket itself (Funnel needs the `funnel` node attribute and HTTPS on the tailnet) at the `https://<host>.<tailnet>.ts.net` URL it prints, TLS to the public and plain HTTP to the socket. Whoever learns the URL can reach it, so a server exposed this way authenticates its clients: jellyfin-mcp takes an `MCP_TOKEN` credential and answers 401 unless every request carries it as `Authorization: Bearer`. Claude Desktop connects to the URL's `/mcp` as a custom connector with the token as its API key (Pro and above), or through the `mcp-remote` bridge (`npx -y mcp-remote <url> --header "Authorization: Bearer <token>"`) on any plan.
 
 ### Movies
 
@@ -165,6 +167,32 @@ Keep Jellyfin's "Save metadata into media folders" (NFO) off for my music librar
 #### Linking albums
 
 `link_album` links the friend's albums into my library with a link command on the media host; see [`mcp/jellyfin-mcp/README.md`](mcp/jellyfin-mcp/README.md#linking). Without `JELLYFIN_LINK_COMMAND` linking is off and the other tools work as before. If the command needs a key file, e.g. an ssh key, pass it as a credential, e.g. `credentials.agent-linker`: the server runs as a dynamic user, so the key reaches it at `/run/credentials/bright-mcp-jellyfin-mcp.service/agent-linker`. Put the command's program (e.g. `pkgs.openssh`) in the server's `path`.
+
+#### For another user
+
+A friend with their own library on the same server gets an instance of their own, as their Jellyfin user, with the two sides mirrored: their library `mine`, yours `theirs`, so they can link your albums into theirs the way you link theirs into yours. The linker on the media host must allow their direction too.
+
+```nix
+services.bright-registry.mcp.jellyfin-steve = {
+  package = bright-factory.packages.x86_64-linux.jellyfin-mcp;
+  agents = false;
+  credentials = {
+    JELLYFIN_API_KEY = "/run/secrets/jellyfin-steve-api-key";
+    MCP_TOKEN = "/run/secrets/jellyfin-steve-mcp-token";
+    agent-linker = "/run/secrets/steve-linker-key";
+  };
+  environment = {
+    JELLYFIN_URL = "http://jellyfin.example:8096";
+    JELLYFIN_USER = "steve";
+    JELLYFIN_MY_LIBRARIES = "stove-music";
+    JELLYFIN_FRIEND_LIBRARIES = "Music";
+    JELLYFIN_LINK_COMMAND = "ssh -T -i /run/credentials/bright-mcp-jellyfin-steve.service/agent-linker -o BatchMode=yes media-host";
+  };
+  path = [ pkgs.openssh ];
+};
+```
+
+Expose it to their Claude Desktop with Funnel — see [MCP servers](#mcp-servers). Keep "Save metadata into media folders" (NFO) off for their library as well: an album they link from yours is your real folder.
 
 ### Loops
 

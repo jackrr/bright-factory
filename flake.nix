@@ -117,10 +117,23 @@
                     package = self.packages.${system}.movies;
                     credentials.TMDB_API_KEY = "/run/secrets/tmdb";
                   };
+                  services.bright-registry.mcp.external = {
+                    package = self.packages.${system}.jellyfin-mcp;
+                    agents = false;
+                  };
                   boot.loader.grub.enable = false;
                   fileSystems."/" = { device = "none"; fsType = "tmpfs"; };
                   system.stateVersion = "25.11";
                 }
+                ({ config, ... }: {
+                  assertions = [
+                    {
+                      assertion = config.services.bright-registry.settings.mcp ? movies
+                        && !(config.services.bright-registry.settings.mcp ? external);
+                      message = "services.bright-registry.mcp: a server with agents = false must keep its unit but stay out of settings.mcp";
+                    }
+                  ];
+                })
               ];
             }).config;
             userUnits = osConfig.systemd.user.units;
@@ -129,6 +142,8 @@
             "bright-registry.service" = osConfig.systemd.units."bright-registry.service".unit;
             "bright-mcp-movies.service" = osConfig.systemd.units."bright-mcp-movies.service".unit;
             "bright-mcp-movies.socket" = osConfig.systemd.units."bright-mcp-movies.socket".unit;
+            "bright-mcp-external.service" = osConfig.systemd.units."bright-mcp-external.service".unit;
+            "bright-mcp-external.socket" = osConfig.systemd.units."bright-mcp-external.socket".unit;
             "bright-sandbox-podman.service" = userUnits."bright-sandbox-podman.service".unit;
             "bright-sandbox-podman.socket" = userUnits."bright-sandbox-podman.socket".unit;
           };

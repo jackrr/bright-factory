@@ -209,7 +209,7 @@ def unlink_album(album_id: str) -> dict:
 
 def main() -> None:
     tracing.setup(mcp)
-    serve(mcp)
+    serve(mcp, load_config().token)
 
 
 if __name__ == "__main__":

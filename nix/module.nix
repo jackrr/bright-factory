@@ -31,6 +31,11 @@ let
         default = name;
         description = "The package's program. It serves MCP over HTTP at /mcp on the socket systemd passes it.";
       };
+      agents = lib.mkOption {
+        type = lib.types.bool;
+        default = true;
+        description = "Whether every harness's agents get this server through settings.mcp. False keeps it out of their config: the unit and its socket stay, but only a front you point at the socket — e.g. Tailscale Funnel — can reach it, so it should authenticate its clients (see jellyfin-mcp's MCP_TOKEN credential).";
+      };
       environment = lib.mkOption {
         type = lib.types.attrsOf lib.types.str;
         default = { };
@@ -349,7 +354,7 @@ in
     services.bright-registry.settings.mcp = lib.mapAttrs (name: _: {
       url = "http://localhost/mcp";
       socket = mcpSocket name;
-    }) cfg.mcp;
+    }) (lib.filterAttrs (_: server: server.agents) cfg.mcp);
 
     users.groups.bright-mcp = { };
 
