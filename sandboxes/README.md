@@ -29,7 +29,7 @@ Header values are templates: `{NAME}` is the registry's or the session's variabl
 
 ## Images
 
-`lib.sandboxImage pkgs { name ? "bright-agent"; tag ? "latest"; packages; }` builds a streamed image with a base toolset (bash, coreutils, git, curl, ripgrep, socat, CA certificates) plus `packages`. It has an `agent` user (uid 1000) whose home, `/home/agent`, is the agent's default cwd. A session's filesystem starts from the image, so put what every session would otherwise install into `packages`, or build a richer image. When devcontainer manifests come, they only need to produce an image and a harness's `sandbox` settings.
+`lib.sandboxImage pkgs { name ? "bright-agent"; tag ? "latest"; packages; }` builds a streamed image with a base toolset (bash, coreutils, git, curl, ripgrep, socat, CA certificates) plus `packages`. It has an `agent` user (uid 1000) whose home, `/home/agent`, is the agent's default cwd. The image root exposes `/lib64` as a symlink to `/lib`, so an image that links `pkgs.glibc` in through `packages` can also run prebuilt, non-Nix binaries — `workerd`, from npm, for one. A session's filesystem starts from the image, so put what every session would otherwise install into `packages`, or build a richer image. When devcontainer manifests come, they only need to produce an image and a harness's `sandbox` settings.
 
 The module loads `services.bright-registry.sandbox.images` into the sandbox podman at boot and whenever they change. Re-tagging `latest` affects new sessions only: running sessions keep the image they started from.
 
