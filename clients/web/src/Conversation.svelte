@@ -114,9 +114,11 @@
     queued.filter((q) => !live?.messages.some((m) => m.message.id === q.id)),
   );
 
-  async function send(text: string) {
-    const r = await api.send(id, [{ type: "text", text }]);
-    if (r.queued) queued = [...queued, { id: r.message.id, text }];
+  async function send(text: string, file?: File) {
+    const r = file
+      ? await api.photo(id, file, text || undefined)
+      : await api.send(id, [{ type: "text", text }]);
+    if (r.queued) queued = [...queued, { id: r.message.id, text: text || "Photo" }];
     note = null;
     pinned = true;
   }
@@ -241,7 +243,7 @@
         <span class="meta">Queued: goes in when the current turn ends.</span>
       </div>
     {/if}
-    <Composer placeholder="Message {session.harness}" onSend={send}>
+    <Composer placeholder="Message {session.harness}" onSend={send} photo>
       {#snippet actions()}
         {#if waiting.length > 0}
           <button type="button" class="secondary" onclick={halt}>Send now</button>

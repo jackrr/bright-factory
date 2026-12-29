@@ -92,6 +92,13 @@ CREATE TABLE IF NOT EXISTS cursors (
   name TEXT PRIMARY KEY,
   value TEXT NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS photos (
+  id TEXT PRIMARY KEY,
+  media_type TEXT NOT NULL,
+  data BLOB NOT NULL,
+  created_at TEXT NOT NULL
+);
 """
 
 SESSION_COLUMNS = (
@@ -531,3 +538,16 @@ class Store:
             "SELECT name FROM devices WHERE hash = ?", (_hash(token),)
         ).fetchone()
         return row and row[0]
+
+    def add_photo(self, photo_id: str, media_type: str, data: bytes) -> None:
+        self.db.execute(
+            "INSERT INTO photos (id, media_type, data, created_at) VALUES (?, ?, ?, ?)",
+            (photo_id, media_type, data, now().isoformat()),
+        )
+
+    def get_photo(self, photo_id: str) -> tuple[str, bytes] | None:
+        """(media type, data) of an attached photo, or None when there is none."""
+        row = self.db.execute(
+            "SELECT media_type, data FROM photos WHERE id = ?", (photo_id,)
+        ).fetchone()
+        return row and (row[0], row[1])

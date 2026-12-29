@@ -36,6 +36,8 @@ sudo bright-registry revoke-device phone
 | `GET /sessions/{id}/transcript?after=<seq>` | | `Transcript` |
 | `GET /sessions/{id}/stream?after=<seq>` | | SSE of `StreamEvent` |
 | `POST /sessions/{id}/messages` | `SendRequest` | `SendResponse` |
+| `POST /sessions/{id}/photo` | multipart: `file` (image), optional `text` | `SendResponse` |
+| `GET /photos/{id}` | | The photo's bytes, as its media type |
 | `POST /sessions/{id}/approvals/{approval_id}` | `DecideRequest` | `Message` |
 | `POST /sessions/{id}/read` | `ReadRequest` | 204 |
 | `POST /sessions/{id}/halt` | | 204 |
@@ -58,6 +60,7 @@ Errors are `{"detail": "..."}` with 400 (bad request, e.g. unknown harness), 401
 - **Loops.** Lists every loop with its latest sessions, read-only; agents edit loops through the sessions MCP server.
 - **Start.** Creates a top-level session. `harness` defaults to the registry's default harness. `parts`, when given, are its first message.
 - **Send.** Works on any session in any tree, which is how a client attaches to a child and steps in. To answer a question, send to the session that asked and set `question_id`. The answer is the text of the text parts. `queued` is true when the session was mid-turn. The message then waits for the next turn, and enters the transcript (and the stream) only when that turn starts. The agent is told it was sent mid-turn, or, if a halt ended that turn, that it interrupted it; to send a queued message now, halt the session. Sending also marks the session read up to its latest message, as does deciding an approval.
+- **Photos.** Attaches a photo to a message, as a multipart upload of an image file with optional text. The registry stores the photo (up to 10 MB; anything else is a 400, larger a 413) and the message carries a `file` part whose `url` is `GET /photos/{id}`, which serves the bytes as the photo's media type. The browser client fetches photos with its device token and shows them inline.
 - **Approve.** When an agent asks permission for an action, its session posts an `approval` part with no `decision` and goes to `needs-me`. Approvals always come to me, even from a child session, never to its parent. `tool_call_id` names the tool call it's for, so a live client can show it on that call; a client that missed the call's `tool-call` events shows `action` instead. Deciding posts the same part with `decision` set, sent by me, and the session goes back to `working`, or to whatever else it is waiting on. A pending approval lasts only as long as the agent's turn, so after a restart deciding it returns 404.
 - **Agent questions.** When an agent asks a question mid-turn through ACP form elicitation (e.g. opencode's `question` tool), its session posts one `question` part per form field, each with the field's choices as `options`, and goes to `needs-me`. Answer it like any question; text naming an option picks it, other text is a free answer. The `answer` part enters the transcript right away and the turn carries on. An unanswered question is dropped with the turn.
 - **Halt.** Stops the running turn of the session and of every session under it, through ACP `session/cancel`. Each agent ends its turn early and what it said so far stays in the transcript. Pending approvals in those sessions are denied and questions to me dropped. Queued messages still start the next turn.

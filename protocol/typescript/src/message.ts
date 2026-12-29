@@ -59,6 +59,9 @@ export interface LinkPart {
 export interface FilePart {
   type: "file";
   name: string;
+  /**
+   * Where the file is. The registry's own files, such as attached photos, are relative, like /api/v1/photos/<id>, and resolve against the registry's origin.
+   */
   url: string;
   media_type?: string;
 }

@@ -1,4 +1,5 @@
 import asyncio
+import base64
 import json
 from functools import partial
 
@@ -26,6 +27,12 @@ def on_loop(client, fn, *args, **kwargs):
 
 def say(s: str) -> dict:
     return {"parts": [{"type": "text", "text": s}]}
+
+
+# A 1x1 PNG, the smallest real image there is.
+PNG = base64.b64decode(
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="
+)
 
 
 def texts(client, session_id) -> list[str]:
@@ -134,6 +141,68 @@ def test_send_reports_queued_while_mid_turn(client, registry, harness):
     assert first["queued"] is False and second["queued"] is True
     assert second["message"]["parts"] == [{"type": "text", "text": "second"}]
     assert harness.prompts(sid)[1] == ["second"]
+
+
+def test_attach_a_photo(client, registry, harness):
+    sid = client.post("/api/v1/sessions", json=say("hello")).json()["id"]
+    idle(client, registry)
+
+    r = client.post(
+        f"/api/v1/sessions/{sid}/photo",
+        files={"file": ("cat.png", PNG, "image/png")},
+        data={"text": "look"},
+    )
+    assert r.status_code == 200
+    parts = r.json()["message"]["parts"]
+    assert parts[0] == {"type": "text", "text": "look"}
+    assert parts[1]["type"] == "file"
+    assert parts[1]["name"] == "cat.png"
+    assert parts[1]["media_type"] == "image/png"
+    url = parts[1]["url"]
+    assert url.startswith("/api/v1/photos/")
+
+    got = client.get(url)
+    assert got.status_code == 200
+    assert got.content == PNG
+    assert got.headers["content-type"] == "image/png"
+    assert client.get(url, headers={"Authorization": ""}).status_code == 401
+
+    idle(client, registry)
+    assert harness.prompts(sid)[1] == [f"look\n\nFile cat.png <{url}>"]
+
+
+def test_a_photo_on_its_own(client, registry):
+    sid = client.post("/api/v1/sessions", json={}).json()["id"]
+    r = client.post(
+        f"/api/v1/sessions/{sid}/photo", files={"file": ("cat.png", PNG, "image/png")}
+    )
+    assert r.status_code == 200
+    parts = r.json()["message"]["parts"]
+    assert len(parts) == 1
+    assert parts[0]["type"] == "file"
+    assert parts[0]["name"] == "cat.png"
+
+
+def test_photo_upload_rejects_what_is_not_a_photo(client, monkeypatch):
+    sid = client.post("/api/v1/sessions", json={}).json()["id"]
+    not_image = client.post(
+        f"/api/v1/sessions/{sid}/photo",
+        files={"file": ("notes.txt", b"hi", "text/plain")},
+    )
+    assert not_image.status_code == 400
+    empty = client.post(
+        f"/api/v1/sessions/{sid}/photo", files={"file": ("empty.png", b"", "image/png")}
+    )
+    assert empty.status_code == 400
+    monkeypatch.setattr("bright_registry.chat_api.MAX_PHOTO_BYTES", len(PNG) - 1)
+    too_big = client.post(
+        f"/api/v1/sessions/{sid}/photo", files={"file": ("big.png", PNG, "image/png")}
+    )
+    assert too_big.status_code == 413
+    assert client.post(
+        "/api/v1/sessions/nope/photo", files={"file": ("a.png", PNG, "image/png")}
+    ).status_code == 404
+    assert client.get("/api/v1/photos/nope").status_code == 404
 
 
 def test_answer_a_question_that_needs_me(client, registry, harness):
