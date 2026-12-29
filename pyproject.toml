@@ -1,5 +1,5 @@
 [tool.uv.workspace]
-members = ["protocol/python", "registry", "mcp/movies", "mcp/linear-triage", "mcp/jellyfin-mcp"]
+members = ["protocol/python", "registry", "mcp/movies", "mcp/linear-triage", "mcp/jellyfin-mcp", "mcp/web-search"]
 
 [dependency-groups]
 dev = [

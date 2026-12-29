@@ -57,11 +57,12 @@ nix build .#registry
 nix build .#movies
 nix build .#linear-triage
 nix build .#jellyfin-mcp
+nix build .#web-search
 nix build .#web
 nix flake check
 ```
 
-The flake exports `packages.x86_64-linux.registry`, `packages.x86_64-linux.movies` (the movies MCP server), `packages.x86_64-linux.linear-triage` (the todo MCP server), `packages.x86_64-linux.jellyfin-mcp` (the music library MCP server), `packages.x86_64-linux.web` (the browser client) and `nixosModules.default`, which defines `services.bright-registry` (`enable`, `host`, `port`; `webPackage`, the browser client served at `/`, default `packages.web`; default `127.0.0.1:8100`; `settings` for the registry's TOML config, e.g. the ACP harness commands and the Telegram chat, see `registry/src/bright_registry/config.py`; `telegramBotTokenFile` for the bot's token; `githubAppKeyFile` and `githubWebhookSecretFile` for the loops' GitHub App; `mcp.<name>` for MCP servers, see [MCP servers](#mcp-servers); `agentPackages`, put on the service's PATH for the harness commands, e.g. `pkgs.claude-agent-acp`; `environmentFile` for the registry's secrets, e.g. `CLAUDE_CODE_OAUTH_TOKEN`, which the sandboxes' proxy can add to agents' requests; `readWritePaths` for directories agents may write besides the state directory, which is also their `HOME` and default `cwd`; `sandbox.enable` and `sandbox.images` to run each session of a harness with `sandbox` settings in a podman container of its own, see [`sandboxes/README.md`](sandboxes/README.md)). `firewallInterfaces` opens the port on the given interfaces; with `host = "0.0.0.0"` and `firewallInterfaces = [ "tailscale0" ]` the chat API is reachable over the tailnet. The module also installs a `bright-registry` admin command that runs the CLI as the service user, e.g. `sudo bright-registry add-device phone`. A host that imports the module deploys a new version by bumping this flake input.
+The flake exports `packages.x86_64-linux.registry`, `packages.x86_64-linux.movies` (the movies MCP server), `packages.x86_64-linux.linear-triage` (the todo MCP server), `packages.x86_64-linux.jellyfin-mcp` (the music library MCP server), `packages.x86_64-linux.web-search` (the Brave web search MCP server), `packages.x86_64-linux.web` (the browser client) and `nixosModules.default`, which defines `services.bright-registry` (`enable`, `host`, `port`; `webPackage`, the browser client served at `/`, default `packages.web`; default `127.0.0.1:8100`; `settings` for the registry's TOML config, e.g. the ACP harness commands and the Telegram chat, see `registry/src/bright_registry/config.py`; `telegramBotTokenFile` for the bot's token; `githubAppKeyFile` and `githubWebhookSecretFile` for the loops' GitHub App; `mcp.<name>` for MCP servers, see [MCP servers](#mcp-servers); `agentPackages`, put on the service's PATH for the harness commands, e.g. `pkgs.claude-agent-acp`; `environmentFile` for the registry's secrets, e.g. `CLAUDE_CODE_OAUTH_TOKEN`, which the sandboxes' proxy can add to agents' requests; `readWritePaths` for directories agents may write besides the state directory, which is also their `HOME` and default `cwd`; `sandbox.enable` and `sandbox.images` to run each session of a harness with `sandbox` settings in a podman container of its own, see [`sandboxes/README.md`](sandboxes/README.md)). `firewallInterfaces` opens the port on the given interfaces; with `host = "0.0.0.0"` and `firewallInterfaces = [ "tailscale0" ]` the chat API is reachable over the tailnet. The module also installs a `bright-registry` admin command that runs the CLI as the service user, e.g. `sudo bright-registry add-device phone`. A host that imports the module deploys a new version by bumping this flake input.
 
 ## Tracing
 
@@ -130,6 +131,17 @@ services.bright-registry.mcp.linear-triage = {
 ```
 
 The team's T-shirt estimates must be on; see [`mcp/linear-triage/README.md`](mcp/linear-triage/README.md).
+
+### Web search (web-search)
+
+```nix
+services.bright-registry.mcp.web-search = {
+  package = bright-factory.packages.x86_64-linux.web-search;
+  credentials.BRAVE_SEARCH_API_KEY = "/run/secrets/brave-search-api-key";
+};
+```
+
+Every harness's agents get the `web-search` MCP server's `web_search` tool through their sandbox proxy; the key stays in the MCP server. The Brave Search API's quota and rate limits are the cap; see [`mcp/web-search/README.md`](mcp/web-search/README.md).
 
 ### Music (Jellyfin)
 

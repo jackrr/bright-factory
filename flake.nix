@@ -58,6 +58,7 @@
         movies = pythonSet.mkVirtualEnv "movies-env" { movies = [ ]; };
         linear-triage = pythonSet.mkVirtualEnv "linear-triage-env" { linear-triage = [ ]; };
         jellyfin-mcp = pythonSet.mkVirtualEnv "jellyfin-mcp-env" { jellyfin-mcp = [ ]; };
+        web-search = pythonSet.mkVirtualEnv "web-search-env" { web-search = [ ]; };
         protocol-types = protocolTypes;
         web = import ./nix/web.nix { inherit pkgs; src = ./.; };
         default = registry;
