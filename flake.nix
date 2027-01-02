@@ -90,7 +90,7 @@
           env = dev.env // {
             # Chromium finds no fonts without it, outside NixOS
             FONTCONFIG_FILE = "${pkgs.makeFontsConf { fontDirectories = [ pkgs.dejavu_fonts ]; }}";
-          };
+          } // (args.env or { });
         });
 
       checks.${system} = {

@@ -42,7 +42,8 @@ The dev agent acts as a GitHub App of its own, not the [loops](../../README.md#l
 code review loop's App can review and approve its pull requests. Create one with repository
 permissions Contents: read and write, Pull requests: read and write and Metadata: read (and
 Workflows: read and write to let it change `.github/workflows/`), with its webhook off. Install it
-on the repositories the agent works on (`jackrr/bright-factory` and `jackrr/wedding`), and
+on the repositories the agent works on (`jackrr/bright-factory`, `jackrr/wedding` and
+`jackrr/moto-ai-button-intercept`), and
 generate a private key. The harness's `github` gives each of its sessions a `GH_TOKEN` minted by
 this App for its allowed repositories; pass the key to the registry as the credential
 `github-<harness>-app-key`:
@@ -75,7 +76,7 @@ harness.dev = {
   command = "opencode";
   args = [ "acp" ];
   instructions = builtins.readFile "${bright-factory}/agents/dev/dev.md";
-  github = { app_id = <app-id>; repos = [ "jackrr/bright-factory" "jackrr/wedding" ]; };
+  github = { app_id = <app-id>; repos = [ "jackrr/bright-factory" "jackrr/wedding" "jackrr/moto-ai-button-intercept" ]; };
   env = harness.opencode.env // {
     # the gateway provider config must list local-fast, which also limits what the
     # sandbox's gateway upstream lets the agent call
